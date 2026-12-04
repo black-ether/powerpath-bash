@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+set -euo pipefail
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+source "$repo/asd.bash"
+root=$(mktemp -d)
+trap 'rm -rf -- "$root"' EXIT
+mkdir "$root"/{bin,case}
+export OPEN_LOG="$root/open.log" DU_LOG="$root/du.log"
+export XDG_CONFIG_HOME="$root/config"
+export REAL_DU="$(command -v du)"
+unset WSL_DISTRO_NAME WSL_INTEROP
+for opener in xdg-open open wslview; do
+    cat > "$root/bin/$opener" <<'OPENER'
+#!/usr/bin/env bash
+[[ ${OPEN_FAIL:-0} == 0 ]] || exit 4
+printf '%s\0' "$@" > "$OPEN_LOG"
+OPENER
+done
+cat > "$root/bin/du" <<'DU'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$DU_LOG"
+exec "$REAL_DU" "$@"
+DU
+cat > "$root/bin/cygpath" <<'CYG'
+#!/usr/bin/env bash
+[[ $# == 2 && $1 == -aw ]] || exit 2
+printf 'C:\\fixture\\%s\n' "${2##*/}"
+CYG
+cat > "$root/bin/powershell.exe" <<'PS'
+#!/usr/bin/env bash
+[[ ${*: -1} == *'Invoke-Item -LiteralPath $env:POWERPATH_ASD_OPEN_PATH'* ]] || exit 2
+printf '%s\0' "$POWERPATH_ASD_OPEN_PATH" > "$OPEN_LOG"
+PS
+chmod +x "$root/bin/"*
+export PATH="$root/bin:$PATH"
+
+fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+equal() { [[ $1 == "$2" ]] || fail "expected $(printf '%q' "$2"), got $(printf '%q' "$1")"; }
+count=0
+run() {
+    local label=$1
+    shift
+    count=$((count+1))
+    local fixture="$root/case/$count"
+    mkdir "$fixture"
+    ( builtin cd "$fixture"; "$@" )
+    printf 'ok %d - %s\n' "$count" "$label"
+}
+verify_index() {
+    local i line
+    for ((i=1; i<${#_asd_paths[@]}; i++)); do
+        local name=${_asd_paths[i]##*/} suffix=
+        if [[ -d ${_asd_paths[i]} ]]; then suffix=/; fi
+        printf -v line '  %d  %q%s' "$i" "$name" "$suffix"
+        grep -Fxq -- "$line" "$root/list" || fail "wrong displayed number for $name"
+    done
+}
+modified_default() {
+    touch a-old z-new
+    mkdir m-middle
+    touch -m -d '2026-01-01 00:00:00.100 UTC' a-old
+    touch -m -d '2026-01-01 00:00:00.200 UTC' m-middle
+    touch -m -d '2026-01-01 00:00:00.300 UTC' z-new
+    asd >"$root/list"
+    equal "${_asd_paths[1]}" "$PWD/z-new"
+    equal "${_asd_paths[2]}" "$PWD/m-middle"
+    verify_index
+    asd -sort dm >"$root/list"
+    equal "${_asd_paths[1]}" "$PWD/a-old"
+    asd -sort nd >"$root/list"
+    equal "${_asd_paths[1]}" "$PWD/z-new"
+    asd -sort n >"$root/list"
+    equal "${_asd_paths[1]}" "$PWD/a-old"
+}
+access_and_type() {
+    mkdir a-dir
+    touch 'A.Z' 'B.a' 'no-ext' $'C.weird\text'
+    touch -a -d '2026-01-02 01:00 UTC' 'A.Z'
+    touch -a -d '2026-01-01 01:00 UTC' 'B.a' no-ext $'C.weird\text' a-dir
+    asd -sort lad >"$root/list"
+    equal "${_asd_paths[1]}" "$PWD/A.Z"
+    asd -sort la >"$root/list"
+    equal "${_asd_paths[1]}" "$PWD/B.a"
+    asd -sort t >"$root/list"
+    equal "${_asd_paths[1]}" "$PWD/a-dir"
+    equal "${_asd_paths[2]}" "$PWD/no-ext"
+    equal "${_asd_paths[3]}" "$PWD/B.a"
+    equal "${_asd_paths[4]}" "$PWD/"$'C.weird\text'
+    verify_index
+}
+filters_and_hidden() {
+    mkdir .hdir z-dir
+    touch .hfile a-file
+    asd -df 0 -sort n >"$root/list"
+    equal "${#_asd_paths[@]}" 2
+    equal "${_asd_paths[1]}" "$PWD/z-dir"
+    asd -a -sort n >"$root/list"
+    equal "${_asd_paths[1]}" "$PWD/.hdir"
+    equal "${_asd_paths[2]}" "$PWD/z-dir"
+    verify_index
+    ASD_SOURCE="$repo/asd.bash" bash --noprofile --norc -c '
+        source "$ASD_SOURCE"
+        asd -sort n >/dev/null
+        [[ ${#_asd_paths[@]} == 2 && ${_asd_paths[1]} == "$PWD/z-dir" ]]'
+    asd -df 1 -dd 0 -sort n >"$root/list"
+    equal "${#_asd_paths[@]}" 2
+    equal "${_asd_paths[1]}" "$PWD/a-file"
+    asd -dd 1 -sort n >"$root/list"
+    equal "${#_asd_paths[@]}" 3
+}
+opens_exact_file() {
+    local before=$PWD path file=$'a file\nwith "quotes".txt'
+    touch -- "$file"
+    mkdir 'z dir'
+    asd -sort n >"$root/list"
+    verify_index
+    OSTYPE=linux-gnu asd 1 >/dev/null
+    IFS= read -r -d '' path < "$OPEN_LOG"
+    equal "$path" "$before/$file"
+    equal "$PWD" "$before"
+    equal "${_asd_paths[1]}" "$before/$file"
+    if OPEN_FAIL=1 OSTYPE=linux-gnu asd 1 >/dev/null 2>&1; then fail 'opener failure returned success'; fi
+    equal "$PWD" "$before"
+    asd 2 >/dev/null
+    equal "$PWD" "$before/z dir"
+}
+windows_dispatch() {
+    local path
+    touch "Jojo's [note].txt"
+    asd -sort n >/dev/null
+    OSTYPE=msys asd 1 >/dev/null
+    IFS= read -r -d '' path < "$OPEN_LOG"
+    equal "$path" "C:\\fixture\\Jojo's [note].txt"
+}
+sizes_opt_in() {
+    mkdir z-big
+    printf '%05000d' 0 > z-big/content
+    printf 'x' > a-small
+    : > "$DU_LOG"
+    asd >"$root/list"
+    [[ ! -s $DU_LOG ]] || fail 'default listing called du'
+    if grep -q 'Folder size:' "$root/list"; then fail 'default listing printed size'; fi
+    asd -sort s >"$root/list"
+    equal "${_asd_paths[1]}" "$PWD/z-big"
+    [[ -s $DU_LOG ]] || fail 'size sort did not measure directories'
+    : > "$DU_LOG"
+    asd -s >"$root/list"
+    [[ -s $DU_LOG ]] || fail 'size summary did not measure directory'
+    grep -q 'Folder size: [0-9]\+ bytes' "$root/list" || fail 'missing size summary'
+}
+creation_unknown_last() {
+    mkdir "$PWD/mock-bin"
+    local real_stat
+    real_stat=$(command -v stat)
+    cat > mock-bin/stat <<'STAT'
+#!/usr/bin/env bash
+case $* in
+    *%w*./a-unknown) printf '%s\n' - ;;
+    *%w*./b-old) printf '%s\n' '2025-01-01 00:00:00.000000000 +0000' ;;
+    *%w*./c-new) printf '%s\n' '2026-01-01 00:00:00.000000000 +0000' ;;
+    *) exec "$REAL_STAT" "$@" ;;
+esac
+STAT
+    chmod +x mock-bin/stat
+    touch a-unknown b-old c-new
+    REAL_STAT="$real_stat" PATH="$PWD/mock-bin:$PATH" asd -dd 0 -sort dcd >"$root/list" 2>"$root/warn"
+    equal "${_asd_paths[1]}" "$PWD/c-new"
+    equal "${_asd_paths[3]}" "$PWD/a-unknown"
+    grep -q 'creation time unavailable' "$root/warn" || fail 'unknown times not reported'
+    asd -dd 1 -sort n >/dev/null
+}
+timestamp_batching() {
+    local i real_stat name
+    mkdir mock-bin
+    real_stat=$(command -v stat)
+    cat > mock-bin/stat <<'STAT'
+#!/usr/bin/env bash
+printf 'stat\n' >> "$STAT_LOG"
+exec "$REAL_STAT" "$@"
+STAT
+    chmod +x mock-bin/stat
+    for ((i=0; i<130; i++)); do
+        printf -v name 'file-%03d' "$i"
+        : > "$name"
+    done
+    : > "$root/stat.log"
+    REAL_STAT="$real_stat" STAT_LOG="$root/stat.log" PATH="$PWD/mock-bin:$PATH" asd >"$root/list"
+    equal "${#_asd_paths[@]}" 132
+    equal "$(grep -c '^stat$' "$root/stat.log")" 3
+    verify_index
+}
+invalid_flags_do_not_move() {
+    local before=$PWD
+    mkdir dir
+    if asd dir -sort wrong >/dev/null 2>&1; then fail 'invalid sort succeeded'; fi
+    equal "$PWD" "$before"
+    if asd dir -df 2 >/dev/null 2>&1; then fail 'invalid filter succeeded'; fi
+    equal "$PWD" "$before"
+}
+
+run 'default is last modified newest first, including subsecond differences' modified_default
+run 'access and extension sorting preserve displayed indices' access_and_type
+run 'hidden entries and saved file/directory filters work across sessions' filters_and_hidden
+run 'opening a file uses exactly the displayed path and does not cd' opens_exact_file
+run 'Git Bash delegates an exact Windows path to the native opener (mocked)' windows_dispatch
+run 'plain listings avoid recursive sizing; -s and -sort s opt in' sizes_opt_in
+run 'creation-time sort reports unknown timestamps and puts them last' creation_unknown_last
+run 'default timestamp lookup batches stat calls without losing entries' timestamp_batching
+run 'invalid options leave the working directory unchanged' invalid_flags_do_not_move
+printf '1..%d\n' "$count"

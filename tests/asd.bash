@@ -6,6 +6,7 @@ source "$repo/asd.bash"
 
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
+export XDG_CONFIG_HOME=$root/config
 mkdir -p "$root"/{a/one,b,c,d,e,empty,.hidden} "$root/3" "$root/-dash" \
     "$root/space dir" "$root/中文" "$root/"$'line\nbreak'
 touch "$root/plain-file"
@@ -42,7 +43,7 @@ list_and_jump() {
     asd > /dev/null
     local idx
     idx=$(find_index "$root/a")
-    asd "$idx" > /dev/null
+    asd "$idx" -sort n > /dev/null
     equal "$PWD" "$root/a"
     equal "${_asd_paths[1]}" "$root/a/one"
     equal "${_asd_paths[2]}" "$root/a/two"
@@ -85,7 +86,6 @@ invalid_selections() {
     keep_dir 0
     keep_dir 99999999999999999999999
     keep_dir ./missing
-    keep_dir "$(find_index "$root/plain-file")"
     keep_dir ''
 }
 clear_old_listing() {
@@ -135,7 +135,7 @@ home_and_resourcing() {
 run 'list, jump, and replace the index in the same shell' list_and_jump
 run 'navigate a path, parent, and back through history' direct_and_back
 run 'preserve spaces, Unicode, newlines, and literal numeric/dash paths' unusual_names
-run 'reject stale, zero, large, missing, file, and empty targets without moving' invalid_selections
+run 'reject stale, zero, large, missing, and empty targets without moving' invalid_selections
 run 'clear the prior index when the new directory is empty' clear_old_listing
 run 'retain the four most recent directories' history_bound
 run 'respect caller CDPATH and glob options without leaking hidden entries' caller_settings

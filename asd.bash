@@ -1,139 +1,278 @@
 # Source this file in Bash. asd must run in the shell it navigates.
-if ! declare -p _asd_paths >/dev/null 2>&1; then
-    declare -ag _asd_paths=('')
-fi
-if ! declare -p _asd_history >/dev/null 2>&1; then
-    declare -ag _asd_history=('')
-fi
+if ! declare -p _asd_paths >/dev/null 2>&1; then declare -ag _asd_paths=(''); fi
+if ! declare -p _asd_history >/dev/null 2>&1; then declare -ag _asd_history=(''); fi
 
-# A subshell keeps glob and locale settings out of the caller. File names
-# travel as NUL-terminated records; the final empty record signals success.
+_asd_usage() {
+    printf '%s\n' \
+        'Usage: asd [directory | index | -] [-a] [-df 0|1] [-dd 0|1] [-sort mode] [-s]' \
+        '       asd -- directory   (treat the argument as a literal path)' \
+        'Sort: n/nd (name), dm/dmd (modified), la/lad (accessed), dc/dcd (created), s (size), t (type).' \
+        'Default: dmd (last modified, newest first). -s shows total folder size.'
+}
+
+_asd_du_bytes() {
+    local raw
+    raw=$(command du -sb -- "$1") || return 1
+    printf '%s' "${raw%%$'\t'*}"
+}
+
+# We sort only metadata and positions, never raw filenames. NUL framing
+# keeps names with tabs, newlines, and spaces intact all the way to asd.
+_asd_rank() (
+    set -o pipefail
+    local mode=$1 i=0 item key= fmt= missing ext hex j byte
+    local sort_key=-k2,2 offset jcount
+    local -a paths=() timestamps=() chunk=()
+    shift
+    case $mode in
+        dm) fmt=%y ;; dmd) fmt=%y; sort_key=-k2,2r ;;
+        la) fmt=%x ;; lad) fmt=%x; sort_key=-k2,2r ;;
+        dc) fmt=%w ;; dcd) fmt=%w; sort_key=-k2,2r ;;
+        s) sort_key=-k2,2nr ;;
+    esac
+    if [[ -n $fmt ]]; then
+        for item in "$@"; do paths+=("./$item"); done
+        # Keep Windows command lines short, and avoid spawning stat for
+        # every entry in the default view. A failed batch is retried per item.
+        for ((offset=0; offset<${#paths[@]}; offset+=64)); do
+            jcount=$((${#paths[@]}-offset))
+            if (( jcount > 64 )); then jcount=64; fi
+            mapfile -d '' -t chunk < <(
+                TZ=UTC0 command stat -L --printf="$fmt\\0" -- "${paths[@]:offset:jcount}" 2>/dev/null && printf '\0'
+            ) || return 1
+            if (( ${#chunk[@]} == jcount+1 )) && [[ ${chunk[jcount]} == '' ]]; then
+                timestamps+=("${chunk[@]:0:jcount}")
+            else
+                for item in "${paths[@]:offset:jcount}"; do
+                    key=$(TZ=UTC0 command stat -L -c "$fmt" -- "$item" 2>/dev/null) || key=
+                    timestamps+=("$key")
+                done
+            fi
+        done
+    fi
+    for item in "$@"; do
+        missing=0; key=
+        case $mode in
+            s)
+                if [[ -d ./$item && ! -L ./$item ]]; then
+                    key=$(_asd_du_bytes "./$item" 2>/dev/null) || key=
+                else
+                    key=$(command stat -c %s -- "./$item" 2>/dev/null) || key=
+                fi ;;
+            t)
+                if [[ ! -d ./$item ]]; then
+                    missing=1
+                    if [[ $item == *.* && -n ${item%.*} ]]; then
+                        ext=${item##*.}; ext=${ext,,}; hex=
+                        for ((j=0; j<${#ext}; j++)); do
+                            printf -v byte '%02x' "'${ext:j:1}"
+                            hex+=$byte
+                        done
+                        key=$hex
+                    fi
+                fi ;;
+            *)
+                key=${timestamps[i]} ;;
+        esac
+        if [[ $mode != t && ( -z $key || $key == - ) ]]; then missing=1; key=0; fi
+        printf '%d\t%s\t%d\0' "$missing" "$key" "$i"
+        i=$((i+1))
+    done | LC_ALL=C command sort -z -s -t $'\t' -k1,1n "$sort_key"
+)
+
+# The first record is the optional size; the last empty record confirms
+# collection completed. An incomplete read cannot overwrite shell state.
 _asd_read_directory() (
     local LC_ALL=C CDPATH=
-    local -a names=()
+    local dest=$1 hidden=$2 files=$3 dirs=$4 mode=$5 sizes=$6
+    local -a names=() ranked=()
+    local item record i last size= missing_time=0
     unset GLOBIGNORE GLOBSORT || return 1
     set +f
     shopt -u dotglob failglob nocaseglob
     shopt -s nullglob
-    builtin cd -- "$1" >/dev/null || return 1
+    if (( hidden )); then shopt -s dotglob; fi
+    builtin cd -- "$dest" >/dev/null || return 1
     [[ -r . && -x . ]] || return 1
-    names=(*)
+    for item in *; do
+        if [[ -d ./$item ]]; then
+            if (( dirs )); then names+=("$item"); fi
+        elif (( files )); then names+=("$item")
+        fi
+    done
+    if (( sizes )); then size=$(_asd_du_bytes . 2>/dev/null) || size=?; fi
+    printf '%s\0' "$size" || return 1
     if (( ${#names[@]} )); then
-        printf '%s\0' "${names[@]}" || return 1
+        case $mode in
+            n) printf '%s\0' "${names[@]}" || return 1 ;;
+            nd) for ((i=${#names[@]}-1; i>=0; i--)); do printf '%s\0' "${names[i]}" || return 1; done ;;
+            *)
+                mapfile -d '' -t ranked < <(_asd_rank "$mode" "${names[@]}" && printf '\0') || return 1
+                last=$((${#ranked[@]}-1))
+                if (( last != ${#names[@]} )) || [[ ${ranked[last]} != '' ]]; then return 1; fi
+                unset 'ranked[last]'
+                for record in "${ranked[@]}"; do
+                    i=${record##*$'\t'}
+                    printf '%s\0' "${names[i]}" || return 1
+                    if [[ $mode == dc || $mode == dcd ]] && [[ $record == $'1\t'* ]]; then missing_time=1; fi
+                done
+                if (( missing_time )); then printf 'asd: creation time unavailable for some entries; listed last\n' >&2; fi ;;
+        esac
     fi
     printf '\0'
 )
 
-asd() {
-    local target=. destination index previous=$PWD action=move
-    local entry suffix base end i history_count literal=0
-    local CDPATH=
-    local -a names=()
+_asd_save_filters() (
+    local file=$1 files=$2 dirs=$3 temp=
+    [[ ! -L $file && ( ! -e $file || -f $file ) ]] || return 1
+    umask 077
+    mkdir -p -- "${file%/*}" || return 1
+    temp=$(mktemp "$file.XXXXXX") || return 1
+    trap 'rm -f -- "$temp"' EXIT
+    printf 'files=%s\ndirectories=%s\n' "$files" "$dirs" > "$temp" &&
+        mv -f -- "$temp" "$file"
+)
 
-    if [[ ${1-} == -- ]]; then
-        literal=1
+_asd_open_file() {
+    local file=$1 win
+    case $OSTYPE in
+        msys*|cygwin*)
+            win=$(command cygpath -aw "$file") || return 1
+            POWERPATH_ASD_OPEN_PATH=$win command powershell.exe -NoProfile -NonInteractive -Command \
+                'try { Invoke-Item -LiteralPath $env:POWERPATH_ASD_OPEN_PATH -ErrorAction Stop } catch { Write-Error $_; exit 1 }' ;;
+        darwin*) command open "$file" ;;
+        *)
+            if [[ -n ${WSL_DISTRO_NAME-}${WSL_INTEROP-} ]] && command -v wslview >/dev/null; then
+                command wslview "$file"
+            else
+                command xdg-open "$file"
+            fi ;;
+    esac
+}
+
+asd() {
+    local target=. destination index previous=$PWD action=move have_target=0 literal=0
+    local entry suffix base end i history_count size= key value config=
+    local show_hidden=0 show_size=0 sort_mode=dmd files=1 dirs=1 files_option= dirs_option=
+    local CDPATH=
+    local -a entries=() records=()
+
+    while (( $# )); do
+        case $1 in
+            --)
+                shift
+                if (( have_target || $# != 1 )); then _asd_usage >&2; return 2; fi
+                target=$1; literal=1; break ;;
+            -h|--help) _asd_usage; return 0 ;;
+            -a) show_hidden=1 ;;
+            -s) show_size=1 ;;
+            -df|-dd)
+                if [[ ${2-} != 0 && ${2-} != 1 ]]; then
+                    printf 'asd: %s expects 0 or 1\n' "$1" >&2; return 2
+                fi
+                if [[ $1 == -df ]]; then files_option=$2; else dirs_option=$2; fi
+                shift ;;
+            -sort)
+                case ${2-} in
+                    n|nd|dm|dmd|la|lad|dc|dcd|s|t) sort_mode=$2 ;;
+                    *) printf 'asd: invalid sort mode: %q\n' "${2-}" >&2; return 2 ;;
+                esac
+                shift ;;
+            -) if (( have_target )); then _asd_usage >&2; return 2; fi; target=$1; have_target=1 ;;
+            -*) printf 'asd: unknown option %q (use -- for a literal path)\n' "$1" >&2; return 2 ;;
+            *) if (( have_target )); then _asd_usage >&2; return 2; fi; target=$1; have_target=1 ;;
+        esac
         shift
-        if (( $# != 1 )); then
-            printf 'Usage: asd [directory | index | -] or asd -- directory\n' >&2
-            return 2
-        fi
+    done
+
+    if [[ ${XDG_CONFIG_HOME-} == /* ]]; then
+        config=$XDG_CONFIG_HOME/powerpath-bash/asd.conf
+    elif [[ ${HOME-} == /* ]]; then
+        config=$HOME/.config/powerpath-bash/asd.conf
     fi
-    if (( $# > 1 )); then
-        printf 'Usage: asd [directory | index | -]\n' >&2
-        return 2
+    if [[ -n $config && -f $config && -r $config ]]; then
+        while IFS='=' read -r key value || [[ -n $key ]]; do
+            case $key/$value in
+                files/0|files/1) files=$value ;;
+                directories/0|directories/1) dirs=$value ;;
+            esac
+        done < "$config"
     fi
-    if (( $# )); then target=$1; fi
+    if [[ -n $files_option ]]; then files=$files_option; fi
+    if [[ -n $dirs_option ]]; then dirs=$dirs_option; fi
 
     if (( ! literal )); then
         case $target in
             -)
-                history_count=$(( ${#_asd_history[@]} - 1 ))
-                if (( history_count == 0 )); then
-                    printf 'asd: no previous directory\n' >&2
-                    return 1
-                fi
+                history_count=$((${#_asd_history[@]} - 1))
+                if (( history_count == 0 )); then printf 'asd: no previous directory\n' >&2; return 1; fi
                 target=${_asd_history[history_count]}
-                action=back
-                ;;
+                action=back ;;
             '~'|'~/'*)
-                if [[ -z ${HOME-} ]]; then
-                    printf 'asd: HOME is not set\n' >&2
-                    return 1
-                fi
-                target=$HOME${target:1}
-                ;;
+                if [[ -z ${HOME-} ]]; then printf 'asd: HOME is not set\n' >&2; return 1; fi
+                target=$HOME${target:1} ;;
             *[!0-9]*|'') ;;
             *)
-                # Strip leading zeros and bound the value before arithmetic.
-                # Numeric input is never interpreted as an array expression.
                 index=${target#"${target%%[!0]*}"}
-                if [[ -z $index || ${#index} -gt 9 ]] ||
-                    (( index >= ${#_asd_paths[@]} )); then
+                if [[ -z $index || ${#index} -gt 9 ]] || (( index >= ${#_asd_paths[@]} )); then
                     printf 'asd: index %q is not in the latest listing; run asd\n' "$target" >&2
                     return 1
                 fi
                 target=${_asd_paths[index]}
-                if [[ -e $target && ! -d $target ]]; then
-                    printf 'asd: %q is not a directory (opening files is not implemented yet)\n' "$target" >&2
-                    return 1
-                fi
-                ;;
+                if [[ -f $target ]]; then
+                    if ! _asd_open_file "$target"; then
+                        printf 'asd: could not open %q with the default application\n' "$target" >&2
+                        return 1
+                    fi
+                    return 0
+                fi ;;
         esac
     fi
 
-    if [[ -z $target ]]; then
-        printf 'asd: empty directory argument\n' >&2
-        return 2
-    fi
-    case $target in
-        /*) destination=$target ;;
-        *)  destination=${PWD%/}/$target ;;
-    esac
-
+    if [[ -z $target ]]; then printf 'asd: empty directory argument\n' >&2; return 2; fi
+    case $target in /*) destination=$target ;; *) destination=${PWD%/}/$target ;; esac
     if [[ ! -d $destination ]]; then
         printf 'asd: directory not found: %q (your listing may be stale)\n' "$target" >&2
         return 1
     fi
 
-    if ! mapfile -d '' -t names < <(_asd_read_directory "$destination" 2>/dev/null); then
-        printf 'asd: could not read directory: %q\n' "$target" >&2
-        return 1
+    mapfile -d '' -t records < <(_asd_read_directory "$destination" "$show_hidden" "$files" "$dirs" "$sort_mode" "$show_size") || return 1
+    end=$((${#records[@]} - 1))
+    if (( end < 1 )) || [[ ${records[end]} != '' ]]; then
+        printf 'asd: could not list directory: %q\n' "$target" >&2; return 1
     fi
-    end=$(( ${#names[@]} - 1 ))
-    if (( end < 0 )) || [[ ${names[end]} != '' ]]; then
-        printf 'asd: could not list directory: %q\n' "$target" >&2
-        return 1
+    size=${records[0]}
+    entries=("${records[@]:1:end-1}")
+    if [[ -n $files_option || -n $dirs_option ]]; then
+        if [[ -z $config ]] || ! _asd_save_filters "$config" "$files" "$dirs"; then
+            printf 'asd: could not save display filters: %q\n' "$config" >&2; return 1
+        fi
     fi
-    unset 'names[end]'
 
-    # Check that the destination can be listed before changing the caller's PWD.
-    if [[ $target != . ]]; then
-        builtin cd -- "$destination" >/dev/null || return 1
-    fi
+    if [[ $target != . ]]; then builtin cd -- "$destination" >/dev/null || return 1; fi
     if [[ $action == back ]]; then
         unset '_asd_history[history_count]'
     elif [[ $PWD != "$previous" ]]; then
         _asd_history+=("$previous")
-        if (( ${#_asd_history[@]} > 5 )); then
-            _asd_history=('' "${_asd_history[@]: -4}")
-        fi
+        if (( ${#_asd_history[@]} > 5 )); then _asd_history=('' "${_asd_history[@]: -4}"); fi
     fi
 
     _asd_paths=('')
     base=${PWD%/}
-    for entry in "${names[@]}"; do
-        _asd_paths+=("$base/$entry")
-    done
+    for entry in "${entries[@]}"; do _asd_paths+=("$base/$entry"); done
 
     printf '%q\n' "$PWD"
-    if (( end == 0 )); then
-        printf '  (empty)\n'
-    fi
+    if (( ${#entries[@]} == 0 )); then printf '  (empty)\n'; fi
     i=0
-    for entry in "${names[@]}"; do
+    for entry in "${entries[@]}"; do
         i=$((i + 1))
         suffix=
         if [[ -d ${_asd_paths[i]} ]]; then suffix=/; fi
         printf '  %d  %q%s\n' "$i" "$entry" "$suffix"
     done
+    if (( show_size )); then
+        if [[ $size == '?' ]]; then printf '  Folder size: unavailable\n'
+        else printf '  Folder size: %s bytes (apparent)\n' "$size"
+        fi
+    fi
 }
