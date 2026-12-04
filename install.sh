@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# Configure startup files for the current user; keep the source in this checkout.
+set -euo pipefail
+
+die() { printf 'powerpath-bash: %s\n' "$*" >&2; exit 1; }
+usage() { printf 'Usage: bash ./install.sh [--dry-run] [--uninstall]\n'; }
+
+dry_run=0
+uninstall=0
+for arg in "$@"; do
+    case $arg in
+        --dry-run) dry_run=1 ;;
+        --uninstall) uninstall=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; die "unknown option: $arg" ;;
+    esac
+done
+
+if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
+    die 'Bash 4.4 or newer is required. Run this script with the Bash you intend to use.'
+fi
+[[ ${HOME-} == /* && -d $HOME ]] || die 'HOME must name a directory using a Bash-style absolute path.'
+
+case $OSTYPE in
+    msys*) platform='Git Bash / MSYS2 on Windows' ;;
+    cygwin*) platform='Cygwin on Windows' ;;
+    linux*)
+        if [[ -n ${WSL_DISTRO_NAME-}${WSL_INTEROP-} ]] ||
+            { IFS= read -r kernel < /proc/sys/kernel/osrelease && [[ ${kernel,,} == *microsoft* ]]; }; then
+            platform='WSL'
+        else
+            platform='Linux'
+        fi ;;
+    darwin*) platform='macOS' ;;
+    *) platform=$OSTYPE ;;
+esac
+
+start='# >>> powerpath-bash managed asd >>>'
+finish='# <<< powerpath-bash managed asd <<<'
+profiles=("$HOME/.bashrc")
+login_candidates=("$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile")
+
+if (( uninstall )); then
+    profiles+=("${login_candidates[@]}")
+else
+    login_profile=${login_candidates[0]}
+    for profile in "${login_candidates[@]}"; do
+        if [[ -f $profile && -r $profile ]]; then
+            login_profile=$profile
+            break
+        fi
+    done
+    profiles+=("$login_profile")
+
+    script_path=${BASH_SOURCE[0]}
+    case $script_path in
+        */*) script_dir=${script_path%/*}; script_dir=${script_dir:-/} ;;
+        *) script_dir=. ;;
+    esac
+    repo=$(CDPATH=; builtin cd -P -- "$script_dir" && printf '%s.' "$PWD") ||
+        die 'could not locate the checkout.'
+    entry=${repo%.}/asd.bash
+    [[ -f $entry && -r $entry ]] || die "could not read $entry"
+    printf -v quoted '%q' "$entry"
+fi
+
+# Copy all unmanaged bytes, including a missing final newline. Reject a
+# broken or duplicated marker rather than guessing where user content starts.
+without_hook() {
+    local file=$1 line newline inside=0 seen=0
+    while :; do
+        if IFS= read -r line; then
+            newline=1
+        else
+            newline=0
+            [[ -n $line ]] || break
+        fi
+        case ${line%$'\r'} in
+            "$start")
+                (( ! inside && ! seen )) || die "ambiguous installer markers in $file"
+                inside=1
+                seen=1 ;;
+            "$finish")
+                (( inside )) || die "unmatched installer marker in $file"
+                inside=0 ;;
+            *)
+                if (( ! inside )); then
+                    printf '%s' "$line"
+                    if (( newline )); then printf '\n'; fi
+                fi ;;
+        esac
+    done < "$file"
+    (( ! inside )) || die "missing installer end marker in $file"
+}
+
+render_profile() {
+    local file=$1
+    if (( ! uninstall )); then
+        printf '%s\n' "$start" 'if [ -n "${BASH_VERSION-}" ]; then'
+        printf '    case $- in *i*) [ ! -r %s ] || . %s ;; esac\n' "$quoted" "$quoted"
+        printf '%s\n' 'fi' "$finish"
+    fi
+    if [[ -f $file ]]; then without_hook "$file"; fi
+}
+
+temps=()
+destinations=()
+cleanup() { if (( ${#temps[@]} )); then rm -f -- "${temps[@]}"; fi; }
+trap cleanup EXIT
+printf 'PowerPath Bash: %s\n' "$platform"
+
+# Prepare every edit before replacing any profile. Do not replace symlinks.
+for profile in "${profiles[@]}"; do
+    if (( uninstall )); then
+        [[ -f $profile && -r $profile ]] || continue
+        if grep -Fq -e "$start" -e "$finish" -- "$profile"; then
+            :
+        else
+            grep_status=$?
+            (( grep_status == 1 )) || die "could not inspect $profile"
+            continue
+        fi
+    fi
+    [[ ! -L $profile ]] || die "not editing symlink $profile; source the script from its target manually."
+    if [[ -e $profile ]]; then
+        [[ -f $profile && -r $profile && -w $profile ]] || die "not a readable, writable regular file: $profile"
+        if IFS= read -r -d '' probe < "$profile"; then
+            die "NUL byte in $profile; leaving it unchanged."
+        fi
+        unset probe
+    fi
+    if (( dry_run )); then
+        render_profile "$profile" >/dev/null
+        if (( uninstall )); then verb=Remove; else verb=Install; fi
+        printf '%s managed hook: %s\n' "$verb" "$profile"
+        continue
+    fi
+    tmp=$(umask 077; mktemp "$profile.powerpath-bash.XXXXXX")
+    temps+=("$tmp")
+    destinations+=("$profile")
+    if [[ -f $profile ]]; then cp -p -- "$profile" "$tmp"; fi
+    render_profile "$profile" > "$tmp"
+done
+
+if (( dry_run )); then
+    printf 'Dry run: no files changed.\n'
+    exit 0
+fi
+for i in "${!temps[@]}"; do
+    profile=${destinations[i]}
+    if [[ -f $profile ]] && cmp -s -- "$profile" "${temps[i]}"; then
+        printf 'Already up to date: %s\n' "$profile"
+    else
+        mv -f -- "${temps[i]}" "$profile"
+        printf 'Updated: %s\n' "$profile"
+    fi
+done
+
+if (( uninstall )); then
+    printf 'Installer-managed hooks removed. Manual startup entries were left alone.\n'
+else
+    printf 'Open a new Bash window and run asd. To use it in this window now:\n'
+    printf '  source %s\n' "$quoted"
+fi
