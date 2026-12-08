@@ -1,13 +1,60 @@
 # Source this file in Bash. asd must run in the shell it navigates.
+case ${BASH_SOURCE[0]} in
+    /*) _asd_source=${BASH_SOURCE[0]} ;;
+    *) _asd_source=$PWD/${BASH_SOURCE[0]} ;;
+esac
+
 if ! declare -p _asd_paths >/dev/null 2>&1; then declare -ag _asd_paths=(''); fi
 if ! declare -p _asd_history >/dev/null 2>&1; then declare -ag _asd_history=(''); fi
 
 _asd_usage() {
-    printf '%s\n' \
-        'Usage: asd [directory | index | -] [-a] [-df 0|1] [-dd 0|1] [-sort mode] [-s]' \
-        '       asd -- directory   (treat the argument as a literal path)' \
-        'Sort: n/nd (name), dm/dmd (modified), la/lad (accessed), dc/dcd (created), s (size), t (type).' \
-        'Default: dmd (last modified, newest first). -s shows total folder size.'
+    printf '%s\n' 'Usage: asd [OPTIONS] [DIRECTORY | INDEX | -]' 'Run asd --help for options and examples.'
+}
+
+_asd_help() {
+    cat <<'HELP'
+Usage
+  asd [OPTIONS] [DIRECTORY | INDEX | -]
+  asd [OPTIONS] -- DIRECTORY
+
+List a directory as numbered entries. With no target, list the current
+directory. A directory target changes the current shell's directory.
+
+Navigation
+  INDEX          Enter the directory or open the file at that number.
+                 Uses the latest numbered listing from asd, dsa -i, or pp ls.
+  -              Return to the previous directory in asd history.
+  -- DIRECTORY   Treat DIRECTORY as a literal path, even if it looks like
+                 an index or an option.
+
+Listing options
+  -a             Include dot-prefixed entries for this listing.
+  -df 0|1        Hide or show files. This setting persists across sessions.
+  -dd 0|1        Hide or show directories. This setting persists across sessions.
+  -sort MODE     Change the sort order for this listing.
+  -s             Show entry sizes and the current folder's apparent size.
+  --lines        Show file newline counts as L<number>, like wc -l.
+  -h, --help     Show this help.
+
+Sort modes
+  n / nd         Name ascending / descending
+  dm / dmd       Modified time oldest / newest first (default is dmd)
+  la / lad       Access time oldest / newest first
+  dc / dcd       Creation time oldest / newest first, where available
+  s              Apparent size, largest first
+  t              Directories first, then files by extension
+
+Examples
+  asd ..
+  asd 3
+  asd -- 3
+  asd -a -sort n ./project
+  asd -s --lines
+  asd -df 1 -dd 1
+
+Terminal listings use columns. Set NO_COLOR=1 for plain terminal output.
+Redirected listings use one entry per line without color.
+HELP
 }
 
 _asd_du_bytes() {
@@ -157,6 +204,10 @@ _asd_print_columns() {
     local -a cells=("$@") lengths=() widths=()
 
     for cell in "$@"; do
+        cell=${cell//$'\e[32m'/}
+        cell=${cell//$'\e[1;32m'/}
+        cell=${cell//$'\e[90m'/}
+        cell=${cell//$'\e[0m'/}
         measured=${#cell}
         if [[ $cell == *[!$'\x20'-$'\x7e']* ]]; then
             # Wide and combining characters can occupy a different number of cells.
@@ -204,9 +255,10 @@ _asd_print_columns() {
 asd() {
     local target=. destination index previous=$PWD action=move have_target=0 literal=0
     local entry suffix base end i history_count size= key value config= cell width=
-    local show_hidden=0 show_size=0 sort_mode=dmd files=1 dirs=1 files_option= dirs_option=
+    local bytes lines metrics_label metrics_module file_color= folder_color= gray= reset= entry_color
+    local show_hidden=0 show_size=0 show_lines=0 sort_mode=dmd files=1 dirs=1 files_option= dirs_option=
     local CDPATH=
-    local -a entries=() records=() cells=()
+    local -a entries=() records=() cells=() measurements=()
 
     while (( $# )); do
         case $1 in
@@ -214,9 +266,10 @@ asd() {
                 shift
                 if (( have_target || $# != 1 )); then _asd_usage >&2; return 2; fi
                 target=$1; literal=1; break ;;
-            -h|--help) _asd_usage; return 0 ;;
+            -h|--help) _asd_help; return ;;
             -a) show_hidden=1 ;;
             -s) show_size=1 ;;
+            --lines) show_lines=1 ;;
             -df|-dd)
                 if [[ ${2-} != 0 && ${2-} != 1 ]]; then
                     printf 'asd: %s expects 0 or 1\n' "$1" >&2; return 2
@@ -287,6 +340,13 @@ asd() {
         return 1
     fi
 
+    if (( show_size || show_lines )); then
+        metrics_module=${_asd_source%/*}/metrics.bash
+        if ! source "$metrics_module"; then
+            printf 'asd: could not load %q\n' "$metrics_module" >&2
+            return 1
+        fi
+    fi
     mapfile -d '' -t records < <(_asd_read_directory "$destination" "$show_hidden" "$files" "$dirs" "$sort_mode" "$show_size") || return 1
     end=$((${#records[@]} - 1))
     if (( end < 1 )) || [[ ${records[end]} != '' ]]; then
@@ -312,8 +372,17 @@ asd() {
     _asd_index_source=asd
     base=${PWD%/}
     for entry in "${entries[@]}"; do _asd_paths+=("$base/$entry"); done
+    if (( show_size || show_lines )); then
+        _powerpath_measure measurements "$show_size" "$show_lines" "${_asd_paths[@]:1}"
+    fi
 
-    printf '%q\n' "$PWD"
+    if [[ -t 1 && ${TERM-} != dumb && -z ${NO_COLOR-} ]]; then
+        file_color=$'\e[32m'
+        folder_color=$'\e[1;32m'
+        gray=$'\e[90m'
+        reset=$'\e[0m'
+    fi
+    printf '%s%q%s\n' "$folder_color" "$PWD" "$reset"
     if (( ${#entries[@]} == 0 )); then printf '  (empty)\n'; fi
     if [[ -t 1 ]] && (( ${#entries[@]} > 1 )); then
         width=${COLUMNS-}
@@ -325,16 +394,35 @@ asd() {
     for entry in "${entries[@]}"; do
         i=$((i + 1))
         suffix=
-        if [[ -d ${_asd_paths[i]} ]]; then suffix=/; fi
-        printf -v cell '%d  %q%s' "$i" "$entry" "$suffix"
+        entry_color=$file_color
+        if [[ -d ${_asd_paths[i]} ]]; then
+            suffix=/
+            entry_color=$folder_color
+        fi
+        metrics_label=
+        if (( show_size )); then
+            bytes=${measurements[i-1]%%$'\t'*}
+            _powerpath_format_size "$bytes" metrics_label
+            metrics_label=" $metrics_label"
+        fi
+        if (( show_lines )) && [[ ! $suffix ]]; then
+            lines=${measurements[i-1]#*$'\t'}
+            if [[ $lines == '?' ]]; then metrics_label+=' L?'; else metrics_label+=" L$lines"; fi
+        fi
+        printf -v cell '%d  %s%q%s' "$i" "$entry_color" "$entry" "$reset"
+        if [[ $suffix || $metrics_label ]]; then
+            cell+="$gray$suffix$metrics_label$reset"
+        fi
         cells+=("$cell")
     done
     if [[ ! $width =~ ^[1-9][0-9]{0,8}$ ]] || ! _asd_print_columns "$width" "${cells[@]}"; then
         if (( ${#cells[@]} )); then printf '  %s\n' "${cells[@]}"; fi
     fi
     if (( show_size )); then
-        if [[ $size == '?' ]]; then printf '  Folder size: unavailable\n'
-        else printf '  Folder size: %s bytes (apparent)\n' "$size"
+        if [[ $size == '?' ]]; then printf '  Folder size: %sunavailable%s\n' "$gray" "$reset"
+        else
+            _powerpath_format_size "$size" size
+            printf '  Folder size: %s%s%s (apparent)\n' "$gray" "$size" "$reset"
         fi
     fi
 }

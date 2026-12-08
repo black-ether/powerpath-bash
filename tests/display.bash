@@ -58,6 +58,8 @@ verify_index() {
 adaptive_columns() {
     local -a cells=('1  alpha' '2  b/' '3  c')
     equal "$(_asd_print_columns 23 "${cells[@]}")" '  1  alpha  2  b/  3  c'
+    equal "$(_asd_print_columns 23 $'1  \e[32malpha\e[0m' $'2  \e[1;32mb\e[0m\e[90m/\e[0m' '3  c')" \
+        $'  1  \e[32malpha\e[0m  2  \e[1;32mb\e[0m\e[90m/\e[0m  3  c'
     equal "$(_asd_print_columns 16 "${cells[@]}")" $'  1  alpha  3  c\n  2  b/'
     if _asd_print_columns 15 "${cells[@]}"; then fail 'columns exceeded the available width'; fi
 }
@@ -152,7 +154,18 @@ sizes_opt_in() {
     : > "$DU_LOG"
     asd -s >"$root/list"
     [[ -s $DU_LOG ]] || fail 'size summary did not measure directory'
-    grep -q 'Folder size: [0-9]\+ bytes' "$root/list" || fail 'missing size summary'
+    grep -Eq 'Folder size: [0-9]+ KB' "$root/list" || fail 'missing size summary'
+    grep -Eq 'a-small 1 B$' "$root/list" || fail 'missing file size'
+    grep -Eq 'z-big/ [0-9]+ KB$' "$root/list" || fail 'missing directory size'
+
+    printf 'one\ntwo\nlast' > z-big/content
+    : > "$DU_LOG"
+    asd --lines >"$root/list"
+    [[ ! -s $DU_LOG ]] || fail 'line-only listing called du'
+    grep -Eq 'z-big/$' "$root/list" || fail 'folder showed a line count'
+    grep -Eq 'a-small L0$' "$root/list" || fail 'missing file line count'
+    asd -s --lines >"$root/list"
+    grep -Eq 'a-small 1 B L0$' "$root/list" || fail 'missing combined metrics'
 }
 creation_unknown_last() {
     mkdir "$PWD/mock-bin"

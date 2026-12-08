@@ -1,7 +1,8 @@
 # PowerPath Bash
 
-`pp` saves file and directory bookmarks. `asd` lists directories and opens
-numbered entries from either command. `dsa` lists a directory with rounded tree branches.
+`asd` navigates directories and opens numbered entries. `dsa` lists
+directories with rounded tree branches. `pp` saves file and directory
+bookmarks. All three can share a numbered listing in the current Bash session.
 
 ## Install
 
@@ -27,7 +28,31 @@ creates `~/.bash_profile`. No admin access is needed.
 - To try the commands in the current window, run `source ./asd.bash`,
   `source ./pp.bash`, or `source ./dsa.bash`.
 
-Requires Bash 4.4 or newer and GNU coreutils for path resolution and sizes.
+Requires Bash 4.4 or newer and GNU coreutils. The Rust metrics helper is optional.
+
+Terminal listings use green file names and bold green directory names.
+Set `NO_COLOR=1` to disable colors.
+
+## Command help
+
+```bash
+asd --help   # navigation, saved filters, sort modes, and metrics
+dsa --help   # tree depth, sort keys, exclusions, and JSON
+pp --help    # bookmarks, groups, and index-based actions
+```
+
+## Shared numbered listings
+
+```bash
+dsa -i -l 1 ./project   # number the tree entries in display order
+pp add -i 2            # bookmark entry 2
+asd 2                  # enter the directory or open the file at entry 2
+```
+
+Run these commands directly in the same shell. An `asd` listing,
+`dsa -i`, or `pp ls` replaces the shared numbers. A plain `dsa` listing
+leaves them in place. `pp rename` and `pp remove` use the numbers from
+the last bookmark listing.
 
 ## Directory tree
 
@@ -38,16 +63,74 @@ dsa ./project -d      # list directories at a specific path
 dsa -l 1              # include one level below the immediate entries
 dsa -d -l 2           # show only directories, two levels below the immediate entries
 dsa -i -l 1           # number entries in display order, including nested entries
+dsa -j -d -l 1        # output directories as JSON with one level of children
+dsa -s -l 1           # show file sizes and recursive folder sizes
+dsa --lines -l 1      # show newline counts for files
+dsa -a -f             # include dot-prefixed entries and show folder counts
+dsa -sp df,nd         # directories first, then name descending
+dsa -l 2 -xf '\.log$' -xd 'node_modules' -xdr '^cache-[0-9]+$'
 ```
 
-The default depth is `-l 0`. The tree uses UTF-8 line drawing, omits names
-that start with a dot, and skips traversal through directory symlinks.
-Source `dsa.bash` or use the installed function to share numbered paths in
-the current shell. After `dsa -i`, run `asd 2` to open entry 2 or
-`pp add -i 2` to bookmark it. `pp add -i` also accepts numbers from
-`asd` and `pp ls`. A plain `dsa` listing leaves the shared numbers intact.
-You can run `bash ./dsa.bash [-d] [-i] [-l level] [path]` to print a tree
-from a separate process.
+The default depth is `-l 0`. The tree uses UTF-8 line drawing and skips
+traversal through directory symlinks. Use `-a` to include dot-prefixed entries.
+`-f` displays immediate folder contents as `[files/directories | F/D]`
+and adds `FileCount` and `DirectoryCount` in JSON. The counts include files
+even with `-d` and follow the same hidden-entry visibility as the listing.
+
+`-xf` excludes file names by regex, `-xd` excludes directory names by
+glob, and `-xdr` excludes directory names by regex. Quote patterns and
+repeat a flag to supply multiple patterns. Matching is case-insensitive and
+uses the entry name at every depth, including in JSON. Regex patterns use
+Bash extended regular expressions. Excluded directories are skipped during
+tree traversal. A displayed folder's counts and sizes are calculated
+independently of the exclusion filters.
+
+`-sp` accepts comma-separated keys in priority order. These apply at each
+level, with name order breaking ties.
+
+| Keys | Sort |
+| --- | --- |
+| `n`, `name` / `nd` | Name ascending / descending |
+| `df` / `ff` | Directories first / files first |
+| `s` / `sd` | Apparent size ascending / descending |
+| `dm` / `dmd` | Modified time ascending / descending |
+| `dc` / `dcd` | Creation time ascending / descending, where available |
+| `la` / `lad` | Access time ascending / descending |
+| `fp` / `fpd` | Full path ascending / descending |
+| `t` / `td` | Extension ascending / descending |
+
+JSON output is always an array. Each entry has `Name`, `FullName` (an
+absolute Bash path), and `IsDirectory`. Files have a `Length` in bytes
+or `null` if unavailable. Expanded directories have a `Children` array.
+Combine `-j` with `-i` to include `Index` and publish the shared numbers.
+`-s` measures the apparent size of each displayed entry. Text output uses
+whole units based on powers of 1024, such as `800 B` and `1 KB`. Folder totals
+include descendants even when `-l` limits the display. With `-j -s`,
+folders also get a numeric `Length` in bytes, or `null` if unavailable.
+`--lines` displays file newline counts like `wc -l`, for example `L42`.
+An unterminated last line adds zero to the count. With `-j --lines`, files
+get a numeric `Lines` or `null` if unavailable. Combine `--lines` and
+`-s` to show both metrics.
+Measurements use the native helper when built and GNU tools otherwise.
+Use `bash ./dsa.bash` with the same flags for standalone output.
+
+## Native metrics helper
+
+Build the helper for the environment where you run Bash, such as Windows
+for Git Bash or Linux for WSL.
+
+```bash
+cargo build --release --manifest-path metrics/Cargo.toml
+source ./metrics.bash
+powerpath_metrics both ./README.md ./tests | tr '\0' '\n'
+```
+
+`size` returns apparent bytes. `both` returns bytes and newline counts
+separated by a tab. The helper emits one NUL-terminated record per input
+path, in argument order, with `?` for an unavailable result. It counts
+newline bytes in regular files and includes each path in the recursive
+size total, including hard-linked entries. It follows symlinks passed as
+arguments and skips traversal through symlinks encountered inside a directory.
 
 ## Bookmarks
 
@@ -56,9 +139,11 @@ pp add                            # bookmark the current directory
 pp add project                    # name the current directory project
 pp add notes.txt                  # bookmark an existing file
 pp add "$HOME/Documents" docs      # save a path with a custom name
+pp add -i 2 -N project            # bookmark entry 2 with a custom name
 pp add -g work                    # bookmark the current directory in work
 pp ls                             # show default bookmarks with their indices
 pp ls -g work -s                   # show work bookmarks and apparent sizes
+pp ls --color                      # alternate row colors in the terminal
 pp ls -a                          # show group names
 pp ls -g work
 asd 1                             # enter the bookmarked directory or open the file
@@ -72,15 +157,14 @@ the current directory. Use `pp add -N name` to name the current directory
 explicitly, or `pp add -p path` to require a path. Adding the same path to
 the same group with a custom name updates its label.
 
-`asd` uses the latest numbered listing from `pp ls` or `asd` in the current
-shell. `pp rename` and `pp remove` use the last bookmark listing, even after
-`asd` lists a directory. Run `pp ls` directly in the shell to select indices.
+`pp ls --color` uses alternating row colors like PowerShell's color mode 2.
+Piped and redirected output stays plain text.
 
 Bookmarks are stored in `bookmarks` beside `pp.bash` by default. If
 `$XDG_DATA_HOME` is an absolute path, `pp` uses
 `$XDG_DATA_HOME/powerpath-bash/bookmarks` instead.
 
-## Try it
+## Numbered directory navigation
 
 ```bash
 asd
@@ -105,7 +189,8 @@ asd -df 0              # hide files; saved across sessions
 asd -dd 0              # hide directories; saved across sessions
 asd -df 1 -dd 1        # restore both
 asd -sort n            # alphabetical for this listing
-asd -s                 # show total apparent bytes for this directory
+asd -s                 # show entry sizes and the current folder's total
+asd --lines            # show newline counts for displayed files
 asd -sort s            # largest first; measures visible folders recursively
 ```
 
@@ -120,6 +205,12 @@ asd -sort s            # largest first; measures visible folders recursively
 
 The filters are saved to `$XDG_CONFIG_HOME/powerpath-bash/asd.conf`, or
 `~/.config/powerpath-bash/asd.conf` when no absolute XDG config path is set.
+`asd -s` shows the apparent size of each displayed entry and a
+total for the current directory, using the same size units as `dsa`.
+`asd --lines` shows newline counts for displayed files.
+Use `asd -s --lines` for both. The entry metrics use the same helper as
+`dsa` and keep the existing navigation indices.
+
 Regular listings don't walk directory trees to calculate sizes. Size tools
 don't follow symbolic links during a recursive count. The time and size
 modes target GNU coreutils on Linux, WSL, and Git Bash.
@@ -127,5 +218,14 @@ modes target GNU coreutils on Linux, WSL, and Git Bash.
 Use `asd ./3` to visit a directory literally named `3`. A failed selection
 doesn't change your working directory.
 
-Run the checks from the checkout with `bash tests/asd.bash`,
-`bash tests/display.bash`, `bash tests/pp.bash`, and `bash tests/install.bash`.
+## Tests
+
+Run from the checkout:
+
+```bash
+bash tests/asd.bash
+bash tests/display.bash
+bash tests/dsa.bash
+bash tests/pp.bash
+bash tests/install.bash
+```

@@ -59,7 +59,7 @@ else
     esac
     repo=$(CDPATH=; builtin cd -P -- "$script_dir" && printf '%s.' "$PWD") ||
         die 'could not locate the checkout.'
-    for entry in "${repo%.}/asd.bash" "${repo%.}/pp.bash" "${repo%.}/dsa.bash"; do
+    for entry in "${repo%.}/asd.bash" "${repo%.}/pp.bash" "${repo%.}/dsa.bash" "${repo%.}/metrics.bash"; do
         [[ -f $entry && -r $entry ]] || die "could not read $entry"
     done
     printf -v quoted_asd '%q' "${repo%.}/asd.bash"

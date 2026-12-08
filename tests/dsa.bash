@@ -56,4 +56,73 @@ asd 3
 pp add -i 3
 dsa -i "$tree/b/leaf" > "$sandbox/actual"
 if pp add -i 1 2>/dev/null; then exit 1; fi
+
+[[ $(dsa -j "$tree/b/leaf") == '[]' ]]
+[[ $(dsa -j "$tree/a/inner") == '[{"Name":"deep","FullName":"'"$tree"'/a/inner/deep","IsDirectory":true}]' ]]
+[[ $(dsa -j "$tree" -l 1) == *'"Name":"note","FullName":"'"$tree"'/a/note","IsDirectory":false,"Length":0}'* ]]
+dsa -j -d -i -l 1 "$tree" > "$sandbox/actual"
+printf '[{"Name":"a","FullName":"%s/a","IsDirectory":true,"Index":1,"Children":[{"Name":"inner","FullName":"%s/a/inner","IsDirectory":true,"Index":2}]},{"Name":"b","FullName":"%s/b","IsDirectory":true,"Index":3,"Children":[{"Name":"leaf","FullName":"%s/b/leaf","IsDirectory":true,"Index":4}]}]\n' \
+    "$tree" "$tree" "$tree" "$tree" > "$sandbox/expected"
+diff -u "$sandbox/expected" "$sandbox/actual"
+asd 4 > /dev/null
+[[ $PWD == "$tree/b/leaf" ]]
+
+escaped=$'quote" backslash\\ tab\t newline\n café'
+[[ $(LC_ALL=C _dsa_json_string "$escaped") == '"quote\" backslash\\ tab\u0009 newline\u000a café"' ]]
+
+printf 'four' > "$tree/z.txt"
+printf 'nested data' > "$tree/a/inner/data"
+dsa -s "$tree" > "$sandbox/actual"
+grep -Fxq '╰── z.txt 4 B' "$sandbox/actual"
+folder_json=$(dsa -j -s -d "$tree")
+[[ $folder_json =~ \"Name\":\"a\"[^}]*\"Length\":([0-9]+) ]]
+folder_bytes=${BASH_REMATCH[1]}
+(( folder_bytes >= 11 ))
+[[ $(dsa -j -s -l 1 "$tree") == *'"Length":'"$folder_bytes"',"Children":['* ]]
+[[ $(dsa -s -l 1 "$tree") == *'│   ╰── note 0 B'* ]]
+
+printf 'one\ntwo\nunterminated' > "$tree/a/inner/data"
+printf 'a\r\nb\r\n' > "$tree/z.txt"
+dsa --lines "$tree" > "$sandbox/actual"
+grep -Fxq '├── a' "$sandbox/actual"
+grep -Fxq '├── b' "$sandbox/actual"
+grep -Fxq '╰── z.txt L2' "$sandbox/actual"
+[[ $(dsa --lines -s "$tree") == *'╰── z.txt 6 B L2'* ]]
+[[ $(dsa -j --lines "$tree") == *'"Name":"a","FullName":"'"$tree"'/a","IsDirectory":true}'* ]]
+[[ $(dsa -j -s --lines -l 1 "$tree") == *'"Length":6,"Lines":2}'* ]]
+[[ $(dsa -j --lines -d -l 1 "$tree") != *'"Lines":'* ]]
+printf '%01536d' 0 > "$tree/z.txt"
+[[ $(dsa -s "$tree") == *'╰── z.txt 1 KB'* ]]
+
+touch "$tree/a/.hidden-note"
+mkdir "$tree/a/.hidden-dir"
+printf '\ntree/\n├── [1] b [0/1 | F/D]\n├── [2] a [2/2 | F/D]\n├── [3] .hidden [0/0 | F/D]\n╰── [4] z.txt\n\n' > "$sandbox/expected"
+dsa -a -f -i -sp 'df, nd' "$tree" > "$sandbox/actual"
+diff -u "$sandbox/expected" "$sandbox/actual"
+[[ ${_asd_paths[1]} == "$tree/b" && ${_asd_paths[4]} == "$tree/z.txt" ]]
+[[ $(dsa -d -f "$tree") == *'a [1/1 | F/D]'* ]]
+[[ $(dsa -a -d -f -j -l 1 "$tree") == *'"FileCount":2,"DirectoryCount":2,"Children":[{"Name":".hidden-dir"'* ]]
+[[ $(dsa -sp s -l 1 "$tree") == *'├── note'* ]]
+[[ $(dsa -sp sd "$tree/a") == *'╰── note'* ]]
+touch -t 200001010000 "$tree/z.txt"
+[[ $(dsa -sp dm "$tree") == $'\ntree/\n├── z.txt\n'* ]]
+if dsa -sp 'n,,df' "$tree" 2>/dev/null || dsa -sp 2>/dev/null; then exit 1; fi
+
+mkdir -p "$tree/a/cache-old/sub" "$tree/b/ignored"
+touch "$tree/a/TRACE.LOG" "$tree/b/cache-old"
+printf '\ntree/\n├── [1] a/\n│   ╰── [2] inner\n╰── [3] b/\n    ├── [4] cache-old\n    ╰── [5] leaf\n' > "$sandbox/expected"
+dsa -i -l 1 -xf '\.(log|txt)$' -xf '^note$' -xd 'CACHE-*' -xdr '^ignored$' "$tree" > "$sandbox/actual"
+diff -u "$sandbox/expected" "$sandbox/actual"
+[[ ${_asd_paths[5]} == "$tree/b/leaf" ]]
+dsa --help > "$sandbox/actual"
+dsa -h > "$sandbox/expected"
+diff -u "$sandbox/expected" "$sandbox/actual"
+grep -Fq -- '-xdr REGEX' "$sandbox/actual"
+grep -Fq -- '-sp KEYS' "$sandbox/actual"
+[[ ${_asd_paths[5]} == "$tree/b/leaf" ]]
+json=$(dsa -j -a -l 2 -xf '\.log$' -xd 'cache-*' -xdr '^\.(hidden|hidden-dir)$' "$tree")
+[[ $json != *'TRACE.LOG'* && $json != *'"Name":"sub"'* && $json != *'"Name":".hidden-dir"'* ]]
+[[ $json == *'"Name":"cache-old"'* && $json == *'"Name":".hidden-note"'* ]]
+if dsa -xf '[' "$tree" 2>/dev/null || dsa -xdr '(' "$tree" 2>/dev/null ||
+    dsa -xd 2>/dev/null; then exit 1; fi
 printf 'dsa tree checks passed\n'

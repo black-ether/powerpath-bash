@@ -15,7 +15,7 @@ _pp_usage() {
         'Usage: pp add [-g GROUP] [PATH [NAME] | NAME]' \
         '       pp add [-g GROUP] [-p PATH] [-N NAME]' \
         '       pp add [-g GROUP] -i INDEX [-N NAME]' \
-        '       pp ls [-g GROUP] [-s] | pp ls -a' \
+        '       pp ls [-g GROUP] [-s] [--color] | pp ls -a' \
         '       pp remove INDEX | pp rename INDEX NEW_NAME' \
         'Use asd INDEX to open a bookmark from the latest pp ls.'
 }
@@ -80,7 +80,7 @@ _pp_write() (
 )
 
 _pp_list() {
-    local i bytes listed_group
+    local i index bytes listed_group row_color= reset= file_color= folder_color= entry_color= entry_reset=
     local -a groups=(default) listing=() paths=('')
     _pp_read || { _pp_error "could not read bookmark store $db"; return 1; }
     if (( all )); then
@@ -94,13 +94,30 @@ _pp_list() {
         return
     fi
 
+    if [[ -t 1 && ${TERM-} != dumb && -z ${NO_COLOR-} ]]; then
+        if (( color )); then
+            reset=$'\e[0m'
+        else
+            file_color=$'\e[32m'
+            folder_color=$'\e[1;32m'
+            entry_reset=$'\e[0m'
+        fi
+    fi
     printf 'Bookmarks (%q)\n' "$group" || return 1
     for ((i=0; i<${#records[@]}; i+=3)); do
         [[ ${records[i]} == "$group" ]] || continue
         listing+=("${records[@]:i:3}")
         path=${records[i+2]}
         paths+=("$path")
-        printf '  %d  %q  %q' "$((${#paths[@]}-1))" "${records[i+1]}" "$path" || return 1
+        index=$((${#paths[@]}-1))
+        if [[ -n $reset ]]; then
+            if (( index % 2 )); then row_color=$'\e[30;46;7m'
+            else row_color=$'\e[30;106m'
+            fi
+        fi
+        entry_color=$file_color
+        if [[ -d $path ]]; then entry_color=$folder_color; fi
+        printf '%s  %d  %s%q%s  %s%q%s' "$row_color" "$index" "$entry_color" "${records[i+1]}" "$entry_reset" "$entry_color" "$path" "$entry_reset" || return 1
         if (( sizes )); then
             if [[ -d $path ]]; then
                 bytes=$(command du -sb -H -- "$path" 2>/dev/null) && bytes=${bytes%%$'\t'*} || bytes=
@@ -111,7 +128,7 @@ _pp_list() {
             else printf '  (size unavailable)' || return 1
             fi
         fi
-        printf '\n' || return 1
+        printf '%s\n' "$reset" || return 1
     done
     if (( ${#listing[@]} == 0 )); then printf '  (empty)\n' || return 1; fi
     _pp_listing=("${listing[@]}")
@@ -122,7 +139,7 @@ _pp_list() {
 
 pp() {
     local action=${1:-ls} group=default name= new_name= path= db index offset arg path_index=
-    local all=0 sizes=0 grouped=0 named=0 explicit_path=0
+    local all=0 sizes=0 color=0 grouped=0 named=0 explicit_path=0
     local -a args=() records=()
     if (( $# )); then shift; fi
     case $action in
@@ -185,12 +202,13 @@ pp() {
                 shift ;;
             -a) all=1 ;;
             -s) sizes=1 ;;
+            --color) color=1 ;;
             -*) _pp_usage >&2; return 2 ;;
             *) args+=("$arg") ;;
         esac
     done
     if [[ $action != add ]]; then
-        if (( ${#args[@]} || explicit_path || named || (all && (grouped || sizes)) )); then
+        if (( ${#args[@]} || explicit_path || named || (all && (grouped || sizes || color)) )); then
             _pp_usage >&2; return 2
         fi
         _pp_list
@@ -206,7 +224,7 @@ pp() {
         fi
         explicit_path=1
     fi
-    if (( all || sizes || ${#args[@]} + explicit_path + named > 2 )); then
+    if (( all || sizes || color || ${#args[@]} + explicit_path + named > 2 )); then
         _pp_usage >&2; return 2
     fi
     if (( ${#args[@]} == 2 )); then
