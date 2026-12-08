@@ -55,6 +55,12 @@ verify_index() {
         grep -Fxq -- "$line" "$root/list" || fail "wrong displayed number for $name"
     done
 }
+adaptive_columns() {
+    local -a cells=('1  alpha' '2  b/' '3  c')
+    equal "$(_asd_print_columns 23 "${cells[@]}")" '  1  alpha  2  b/  3  c'
+    equal "$(_asd_print_columns 16 "${cells[@]}")" $'  1  alpha  3  c\n  2  b/'
+    if _asd_print_columns 15 "${cells[@]}"; then fail 'columns exceeded the available width'; fi
+}
 modified_default() {
     touch a-old z-new
     mkdir m-middle
@@ -198,6 +204,7 @@ invalid_flags_do_not_move() {
     equal "$PWD" "$before"
 }
 
+run 'column count adapts to width and indices read downward' adaptive_columns
 run 'default is last modified newest first, including subsecond differences' modified_default
 run 'access and extension sorting preserve displayed indices' access_and_type
 run 'hidden entries and saved file/directory filters work across sessions' filters_and_hidden

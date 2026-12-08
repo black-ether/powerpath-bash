@@ -28,6 +28,10 @@ fresh_bash() {
 both_load() {
     [[ $(fresh_bash -lic 'type -t asd') == function ]] || fail 'login shell did not load asd'
     [[ $(fresh_bash -ic 'type -t asd') == function ]] || fail 'non-login shell did not load asd'
+    [[ $(fresh_bash -lic 'type -t pp') == function ]] || fail 'login shell did not load pp'
+    [[ $(fresh_bash -ic 'type -t pp') == function ]] || fail 'non-login shell did not load pp'
+    [[ $(fresh_bash -lic 'type -t dsa') == function ]] || fail 'login shell did not load dsa'
+    [[ $(fresh_bash -ic 'type -t dsa') == function ]] || fail 'non-login shell did not load dsa'
 }
 installs_in_blank_home() {
     bash "$installer" | grep -q 'Open a new Bash window'
@@ -88,11 +92,12 @@ removes_only_our_hook() {
 moves_checkout() {
     local first=$sandbox/"O'Brien path" second=$sandbox/"new checkout"
     mkdir "$first" "$second"
-    cp "$repo"/install.sh "$repo"/asd.bash "$first/"
-    cp "$repo"/install.sh "$repo"/asd.bash "$second/"
+    cp "$repo"/install.sh "$repo"/asd.bash "$repo"/pp.bash "$repo"/dsa.bash "$first/"
+    cp "$repo"/install.sh "$repo"/asd.bash "$repo"/pp.bash "$repo"/dsa.bash "$second/"
     (cd "$first" && bash ./install.sh >/dev/null)
     both_load
     mv "$first/asd.bash" "$sandbox/old-asd.bash"
+    mv "$first/pp.bash" "$sandbox/old-pp.bash"
     (cd "$second" && bash install.sh >/dev/null)
     both_load
     [[ $(grep -Fxc -- "$start" "$HOME/.bashrc") == 1 ]] || fail 'moving duplicated the hook'
@@ -110,8 +115,8 @@ refuses_unsafe_profiles() {
 }
 noninteractive_stays_clean() {
     bash "$installer" >/dev/null
-    BASH_ENV="$HOME/.bashrc" bash -c 'if declare -F asd >/dev/null; then exit 1; fi' ||
-        fail 'loaded asd in noninteractive Bash'
+    BASH_ENV="$HOME/.bashrc" bash -c 'for name in asd pp dsa; do if declare -F "$name" >/dev/null; then exit 1; fi; done' ||
+        fail 'loaded PowerPath in noninteractive Bash'
 }
 
 run 'new login and regular Bash windows load asd and can navigate' installs_in_blank_home

@@ -150,12 +150,63 @@ _asd_open_file() {
     esac
 }
 
+_asd_print_columns() {
+    local width=$1
+    shift
+    local count=$# cell measured columns rows column row i end widest used
+    local -a cells=("$@") lengths=() widths=()
+
+    for cell in "$@"; do
+        measured=${#cell}
+        if [[ $cell == *[!$'\x20'-$'\x7e']* ]]; then
+            # Wide and combining characters can occupy a different number of cells.
+            measured=$(printf '%s\n' "$cell" | command wc -L 2>/dev/null) || measured=${#cell}
+        fi
+        lengths+=("$measured")
+    done
+
+    # Each column needs at least the index, its separator, and two spaces for the indent or gap.
+    columns=$((width/5))
+    if (( columns > count )); then columns=$count; fi
+    for ((; columns>=2; columns--)); do
+        rows=$(((count+columns-1)/columns))
+        if (( rows >= count )); then break; fi
+        widths=()
+        used=0
+        for ((i=0; i<count; i=end)); do
+            end=$((i+rows))
+            if (( end > count )); then end=$count; fi
+            widest=0
+            for ((column=i; column<end; column++)); do
+                if (( lengths[column] > widest )); then widest=${lengths[column]}; fi
+            done
+            used=$((used+widest+2))
+            if (( used > width )); then break; fi
+            widths+=("$widest")
+        done
+        if (( used > width )); then continue; fi
+
+        for ((row=0; row<rows; row++)); do
+            printf '  '
+            for ((i=row, column=0; i<count; i+=rows, column++)); do
+                printf '%s' "${cells[i]}"
+                if (( i+rows < count )); then
+                    printf '%*s' "$((widths[column]-lengths[i]+2))" ''
+                fi
+            done
+            printf '\n'
+        done
+        return 0
+    done
+    return 1
+}
+
 asd() {
     local target=. destination index previous=$PWD action=move have_target=0 literal=0
-    local entry suffix base end i history_count size= key value config=
+    local entry suffix base end i history_count size= key value config= cell width=
     local show_hidden=0 show_size=0 sort_mode=dmd files=1 dirs=1 files_option= dirs_option=
     local CDPATH=
-    local -a entries=() records=()
+    local -a entries=() records=() cells=()
 
     while (( $# )); do
         case $1 in
@@ -215,7 +266,7 @@ asd() {
             *)
                 index=${target#"${target%%[!0]*}"}
                 if [[ -z $index || ${#index} -gt 9 ]] || (( index >= ${#_asd_paths[@]} )); then
-                    printf 'asd: index %q is not in the latest listing; run asd\n' "$target" >&2
+                    printf 'asd: index %q is not in the latest listing; run asd, dsa -i, or pp ls\n' "$target" >&2
                     return 1
                 fi
                 target=${_asd_paths[index]}
@@ -258,18 +309,29 @@ asd() {
     fi
 
     _asd_paths=('')
+    _asd_index_source=asd
     base=${PWD%/}
     for entry in "${entries[@]}"; do _asd_paths+=("$base/$entry"); done
 
     printf '%q\n' "$PWD"
     if (( ${#entries[@]} == 0 )); then printf '  (empty)\n'; fi
+    if [[ -t 1 ]] && (( ${#entries[@]} > 1 )); then
+        width=${COLUMNS-}
+        if [[ ! $width =~ ^[1-9][0-9]{0,8}$ ]]; then
+            width=$(command tput cols 2>/dev/null) || width=
+        fi
+    fi
     i=0
     for entry in "${entries[@]}"; do
         i=$((i + 1))
         suffix=
         if [[ -d ${_asd_paths[i]} ]]; then suffix=/; fi
-        printf '  %d  %q%s\n' "$i" "$entry" "$suffix"
+        printf -v cell '%d  %q%s' "$i" "$entry" "$suffix"
+        cells+=("$cell")
     done
+    if [[ ! $width =~ ^[1-9][0-9]{0,8}$ ]] || ! _asd_print_columns "$width" "${cells[@]}"; then
+        if (( ${#cells[@]} )); then printf '  %s\n' "${cells[@]}"; fi
+    fi
     if (( show_size )); then
         if [[ $size == '?' ]]; then printf '  Folder size: unavailable\n'
         else printf '  Folder size: %s bytes (apparent)\n' "$size"
