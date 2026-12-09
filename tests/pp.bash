@@ -268,6 +268,11 @@ mkdir -p "$sandbox/discover/.pp/tasks" "$sandbox/discover/sub" "$sandbox/empty/.
     status=0; pp task --bogus 2>/dev/null || status=$?
     [[ $status == 2 ]] || fail 'unknown task option did not exit 2'
     [[ $(pp task -- test > /dev/null; echo $?) == 0 ]] || fail '-- terminator broke running'
+    status=0; pp task build.check 2>/dev/null || status=$?
+    [[ $status == 2 && ! -e ../discovered-ran ]] ||
+        fail 'reserved .check suffix was executed as a task'
+    status=0; pp task build.CHECK 2>/dev/null || status=$?
+    [[ $status == 2 ]] || fail 'reserved .check suffix was not case-insensitive'
     message=$(pp task biuld 2>&1) && fail 'unknown task succeeded'
     [[ $message == *'unknown project task: biuld (available: '*build*test*')'* ]] ||
         fail "unknown task did not list available tasks: $message"

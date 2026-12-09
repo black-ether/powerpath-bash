@@ -243,7 +243,7 @@ _pp_task_names() {
     for file in .pp/tasks/*.bash; do
         name=${file##*/}
         name=${name%.bash}
-        if [[ $name == *.check ]]; then continue; fi
+        if [[ ${name,,} == *.check ]]; then continue; fi
         _pp_command_name "$name" 2>/dev/null || continue
         found+=("$name")
     done
@@ -363,6 +363,10 @@ _pp_task() (
     task=$1
     shift
     _pp_command_name "$task" || return
+    if [[ ${task,,} == *.check ]]; then
+        _pp_error "task names ending in .check are reserved for verification scripts: $task"
+        return 2
+    fi
 
     project=$(_pp_task_project) || return
     builtin cd -- "$project" || return 1

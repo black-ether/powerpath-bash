@@ -279,7 +279,9 @@ starting Git revision when available, and the log path. Logs are written to
 `.pp/runs/.gitignore` containing `*` so logs stay out of `git status`.
 Symlinked `.pp`, `.pp/tasks`, or `.pp/runs` directories are refused, and a
 malformed check or outputs file is an error before the task runs rather
-than silently skipped verification.
+than silently skipped verification. Task names ending in `.check` (any
+case) are reserved for verification scripts: they are excluded from
+discovery and cannot be run directly.
 
 ## Numbered directory navigation
 
