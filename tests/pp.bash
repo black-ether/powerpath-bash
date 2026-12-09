@@ -767,7 +767,12 @@ printf 'ok - pp task help and error examples\n'
 (
     cd "$sandbox/current"
     asd > /dev/null
-    pp add 1 shorthand-doc
+    notes_index=
+    for i in "${!_asd_paths[@]}"; do
+        if [[ ${_asd_paths[i]} == "$sandbox/current/notes.txt" ]]; then notes_index=$i; fi
+    done
+    [[ -n $notes_index ]] || fail 'notes.txt not in asd listing'
+    pp add "$notes_index" shorthand-doc
     pp ls > "$view"
     grep -Fq 'shorthand-doc' "$view" || fail 'pp add INDEX NAME did not bookmark'
     grep -Fq "$sandbox/current/notes.txt" "$view" ||
