@@ -451,7 +451,10 @@ _pp_task_now_ms() {
     esac
 }
 
-# Snapshot declared output $1 into snap_* variables for the caller.
+# Snapshot the caller's validated `resolved_path` into snap_* variables.
+# Measuring the resolved target (not the declared path) keeps size, mtime,
+# type, and hashing consistent for symlinked outputs: `stat` on a symlink
+# measures the link itself and would bypass the hashing cap.
 # `snap_contained` must say whether the output resolves inside the project;
 # external files are never read. Regular files up to 16 MiB are hashed with
 # SHA-256; directories are never recursively hashed and non-regular files
@@ -460,7 +463,7 @@ _pp_task_snapshot() {
     local stat_out size mtime hash
     snap_exists=0 snap_type=missing snap_size=null snap_mtime=null
     snap_hash= snap_hash_status=missing
-    if [[ ! -e ./$1 ]]; then return 0; fi
+    if [[ ! -e $resolved_path ]]; then return 0; fi
     snap_exists=1
     if (( ! snap_contained )); then
         # Never stat, read, or hash an external file for the receipt.
@@ -468,16 +471,16 @@ _pp_task_snapshot() {
         snap_hash_status=omitted_containment
         return 0
     fi
-    if [[ -d ./$1 ]]; then
+    if [[ -d $resolved_path ]]; then
         snap_type=directory
         snap_hash_status=omitted_type
-    elif [[ -f ./$1 ]]; then
+    elif [[ -f $resolved_path ]]; then
         snap_type=file
     else
         snap_type=other
         snap_hash_status=omitted_type
     fi
-    stat_out=$(stat -c '%s %Y' -- "./$1" 2>/dev/null) || stat_out=
+    stat_out=$(stat -c '%s %Y' -- "$resolved_path" 2>/dev/null) || stat_out=
     read -r size mtime <<< "$stat_out"
     case $size in ''|*[!0-9]*) ;; *) [[ $snap_type == directory ]] || snap_size=$size ;; esac
     case $mtime in ''|*[!0-9-]*) ;; *) snap_mtime=$mtime ;; esac
@@ -488,7 +491,7 @@ _pp_task_snapshot() {
         elif [[ $snap_size != null ]] && (( snap_size > 16777216 )); then
             snap_hash_status=omitted_size
         else
-            hash=$(sha256sum -- "./$1" 2>/dev/null) || hash=
+            hash=$(sha256sum -- "$resolved_path" 2>/dev/null) || hash=
             hash=${hash%% *}
             case $hash in
                 *[!0-9a-f]*|'') snap_hash_status=unavailable ;;
@@ -618,8 +621,9 @@ _pp_task() (
         fi
     done
     for output in "${outputs[@]}"; do
+        _pp_task_resolve_output "$output"
         snap_contained=1
-        _pp_task_snapshot "$output"
+        _pp_task_snapshot
         before_exists+=("$snap_exists") before_type+=("$snap_type")
         before_size+=("$snap_size") before_mtime+=("$snap_mtime")
         before_hash+=("$snap_hash") before_hash_status+=("$snap_hash_status")
@@ -670,7 +674,7 @@ _pp_task() (
         else
             snap_contained=0
         fi
-        _pp_task_snapshot "$output"
+        _pp_task_snapshot
         after_exists+=("$snap_exists") after_type+=("$snap_type")
         after_size+=("$snap_size") after_mtime+=("$snap_mtime")
         after_hash+=("$snap_hash") after_hash_status+=("$snap_hash_status")

@@ -632,3 +632,19 @@ mkdir -p "$sandbox/present/.pp/tasks"
     [[ $help == *'not sandboxing'* ]] || fail 'help omits containment limits'
 )
 printf 'ok - project task receipt presentation\n'
+
+# C.1 regressions: symlinked output snapshot measures the resolved target.
+mkdir -p "$sandbox/c1/.pp/tasks"
+(
+    cd "$sandbox/c1"
+    truncate -s 17M big.bin
+    ln -s big.bin link.bin
+    printf '%s\n' 'true' > .pp/tasks/noop.bash
+    printf '%s\n' 'link.bin' > .pp/tasks/noop.outputs
+    report=$(pp task --json noop)
+    [[ $report == *'"size_after":17825792'* &&
+       $report == *'"hash_status_after":"omitted_size"'* &&
+       $report == *'"sha256_after":null'* ]] ||
+        fail "symlinked oversized output bypassed hashing cap: $report"
+)
+printf 'ok - C.1 symlinked output snapshot\n'
