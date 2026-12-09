@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Bash tests (Linux)
+        run: |
+          bash --version | head -1
+          for suite in tests/*.bash; do bash "$suite"; done
+
+  windows-git-bash:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Bash tests (Git Bash)
+        run: |
+          bash --version | head -1
+          for suite in tests/*.bash; do bash "$suite"; done
+
+  bash-4-4:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Bash tests (Bash 4.4)
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work bash:4.4 sh -c '
+            apk add --no-cache git coreutils python3 >/dev/null &&
+            bash --version | head -1 &&
+            for suite in tests/*.bash; do bash "$suite" || exit 1; done'

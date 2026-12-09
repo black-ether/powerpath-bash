@@ -378,7 +378,7 @@ printf 'ok - project task bounded failure diagnostics\n'
 
 # JSON validity, terminal-default streaming, and interrupted execution.
 # These need python3 for a pty and a JSON parser; skip where unavailable.
-if command -v python3 >/dev/null 2>&1; then
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import pty' 2>/dev/null; then
     mkdir -p "$sandbox/pty/.pp/tasks"
     printf '%s\n' '# desc: Talk' 'printf "live-line\n"; sleep 2; printf "done-line\n"' \
         > "$sandbox/pty/.pp/tasks/talk.bash"
@@ -437,7 +437,7 @@ assert logs, "interrupted run left no log"
 PYEOF
     printf 'ok - project task json validity, tty streaming, interruption\n'
 else
-    printf 'ok - project task json/pty checks skipped (no python3)\n'
+    printf 'ok - project task json/pty checks skipped (no python3/pty)\n'
 fi
 
 # Output containment: symlink escape rejected, inside symlink disclosed,
