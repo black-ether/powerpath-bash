@@ -542,7 +542,7 @@ _pp_task() (
     local revision dirty=null started_at= duration_ms=null now_ms= start_ms=
     local run_status=0 interrupted=0 log_error= log_tail=
     local task_status=0 check_status=null result=0 i delimiter= CDPATH=
-    local task_error= available= has_check=0 check_unavailable= check_word= outputs_word= containment_word=
+    local task_error= available= has_check=0 check_unavailable= check_hash= check_word= outputs_word= containment_word=
     local resolved_path= output_is_symlink=0 containment_failed=0
     local -a outputs=() checks=() names=()
     local -a output_symlink=() output_resolved=() output_containment=()
@@ -616,7 +616,11 @@ _pp_task() (
     fi
     task_error=
     _pp_task_validate_check "$definition" || { _pp_error "$task_error"; return 2; }
-    if [[ -f $definition.check.bash ]]; then has_check=1; fi
+    if [[ -f $definition.check.bash ]]; then
+        has_check=1
+        check_hash=$(sha256sum < "$definition.check.bash" 2>/dev/null) || check_hash=
+        check_hash=${check_hash%% *}
+    fi
     task_error=
     _pp_task_read_outputs "$definition" || { _pp_error "$task_error"; return 2; }
     for output in "${outputs[@]}"; do
@@ -657,9 +661,18 @@ _pp_task() (
         # Declared verification must not silently disappear or become
         # invalid during the run and still allow a successful result.
         task_error=
+        local check_hash_now=
+        if [[ -f $definition.check.bash ]]; then
+            check_hash_now=$(sha256sum < "$definition.check.bash" 2>/dev/null) ||
+                check_hash_now=
+            check_hash_now=${check_hash_now%% *}
+        fi
         if [[ ! -f $definition.check.bash ]] ||
            ! _pp_task_validate_check "$definition"; then
             check_unavailable=${task_error:-"check script disappeared during the run: $definition.check.bash"}
+            result=1
+        elif [[ $check_hash && $check_hash_now != "$check_hash" ]]; then
+            check_unavailable="check script changed during the run: $definition.check.bash"
             result=1
         else
             _pp_task_exec "$definition.check.bash" "$@"

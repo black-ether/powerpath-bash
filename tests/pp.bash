@@ -696,3 +696,14 @@ mkdir -p "$sandbox/c1check/.pp/tasks"
         fail "invalidated check script silently passed: $status $summary"
 )
 printf 'ok - C.1 check script disappearance\n'
+
+# C.1 audit: a task rewriting its own check script must not pass either.
+(
+    cd "$sandbox/c1check"
+    printf '%s\n' 'printf "true\n" > .pp/tasks/make.check.bash' > .pp/tasks/make.bash
+    printf '%s\n' 'false' > .pp/tasks/make.check.bash
+    status=0; report=$(pp task --json make) || status=$?
+    [[ $status == 1 && $report == *'"check_status":"unavailable"'* ]] ||
+        fail "rewritten check script silently passed: $status $report"
+)
+printf 'ok - C.1 check script rewrite\n'
