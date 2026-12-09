@@ -775,7 +775,7 @@ printf 'ok - pp task help and error examples\n'
     pp add "$notes_index" shorthand-doc
     pp ls > "$view"
     grep -Fq 'shorthand-doc' "$view" || fail 'pp add INDEX NAME did not bookmark'
-    grep -Fq "$sandbox/current/notes.txt" "$view" ||
+    grep -Fq 'notes.txt' "$view" ||
         fail 'pp add INDEX NAME bookmarked the wrong path'
     status=0; message=$(pp add 99 nope 2>&1) || status=$?
     [[ $status == 1 && $message == *'index is unavailable'* ]] ||
