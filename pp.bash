@@ -187,8 +187,16 @@ _pp_task_usage() {
         '       pp task --help' \
         '' \
         'Run a verified project action from .pp/tasks/ in the nearest' \
-        'ancestor directory that has one. With no NAME, list the tasks.' \
-        'Discovery never executes task code.' \
+        'ancestor directory that has one. Discovery never executes' \
+        'task code.' \
+        '' \
+        'Examples:' \
+        '  pp task list' \
+        '  pp task list --json' \
+        '  pp task run build' \
+        '  pp task run --json build' \
+        '  pp task run build --release   (arguments pass through)' \
+        'Tasks named list or run: pp task run list / pp task run run.' \
         '' \
         'Task files for a task named build:' \
         '  .pp/tasks/build.bash        script, run from the project root' \
@@ -638,7 +646,7 @@ _pp_task() (
         else
             available=none
         fi
-        _pp_error "unknown project task: $task (available: $available)"
+        _pp_error "unknown project task: $task (available: $available); list tasks with: pp task list; run one with: pp task run NAME"
         return 1
     fi
     task_error=

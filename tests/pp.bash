@@ -740,3 +740,16 @@ mkdir -p "$sandbox/grammar/.pp/tasks"
         fail "pp task list NAME not a usage error: $status $message"
 )
 printf 'ok - explicit pp task list/run grammar\n'
+
+# Help and errors carry exact executable examples.
+(
+    cd "$sandbox/grammar"
+    help=$(pp task --help)
+    [[ $help == *'pp task list --json'* && $help == *'pp task run --json build'* &&
+       $help == *'pp task run list'* ]] || fail "help lacks exact examples: $help"
+    status=0; message=$(pp task run nope 2>&1) || status=$?
+    [[ $status == 1 && $message == *'available:'*'build'* &&
+       $message == *'pp task run NAME'* ]] ||
+        fail "unknown-task error lacks guidance: $message"
+)
+printf 'ok - pp task help and error examples\n'

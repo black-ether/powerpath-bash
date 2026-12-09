@@ -247,10 +247,12 @@ Keep project tasks under `.pp/tasks/` in the repository. For a task named
 | `.pp/tasks/build.check.bash` | Optional verification script that runs after the task exits successfully |
 
 ```bash
-pp task            # list tasks (never executes task code)
-pp task --json     # list tasks as JSON, for scripts and agents
-pp task build
-pp task --json build
+pp task list       # list tasks (never executes task code)
+pp task list --json
+pp task run build
+pp task run --json build
+pp task            # concise form: list
+pp task build      # concise form: run
 pp task --stream build   # live output even when piped
 pp task --quiet build    # captured-only output even on a terminal
 pp task --help
@@ -322,6 +324,11 @@ malformed check or outputs file is an error before the task runs rather
 than silently skipped verification. Task names ending in `.check` (any
 case) are reserved for verification scripts: they are excluded from
 discovery and cannot be run directly.
+
+Agents: see [docs/agent-reference.md](docs/agent-reference.md) for the
+short discovery/execution/receipt reference. Tasks named `list` or `run`
+are run unambiguously with `pp task run list` / `pp task run run`; bare
+`pp task list` always lists.
 
 ## Numbered directory navigation
 
