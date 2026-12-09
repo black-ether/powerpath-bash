@@ -20,6 +20,10 @@ jobs:
 
   windows-git-bash:
     runs-on: windows-latest
+    env:
+      # Create real symlinks so symlink/containment tests exercise the
+      # code instead of testing copies (Git Bash default).
+      MSYS: winsymlinks:nativestrict
     steps:
       - uses: actions/checkout@v4
       - name: Run Bash tests (Git Bash)
