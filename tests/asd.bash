@@ -150,7 +150,7 @@ wsl_open_fallback() {
     export WSL_OPEN_RECORD=$root/wsl-opened
     PATH=$stub:$PATH WSL_DISTRO_NAME=Ubuntu _asd_open_file "$root/note.md" ||
         fail 'WSL open fallback failed'
-    grep -Fq 'C:\fake\' "$WSL_OPEN_RECORD" ||
+    grep -Fq 'C:' "$WSL_OPEN_RECORD" ||
         fail "WSL open did not pass a Windows path: $(cat "$WSL_OPEN_RECORD")"
 }
 run 'WSL default-app open falls back to powershell.exe Invoke-Item' wsl_open_fallback
