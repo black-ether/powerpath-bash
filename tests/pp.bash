@@ -648,3 +648,19 @@ mkdir -p "$sandbox/c1/.pp/tasks"
         fail "symlinked oversized output bypassed hashing cap: $report"
 )
 printf 'ok - C.1 symlinked output snapshot\n'
+
+# C.1: unknown size (stat failure) must prevent hashing.
+(
+    cd "$sandbox/c1"
+    printf 'data\n' > small.txt
+    printf '%s\n' 'small.txt' > .pp/tasks/noop.outputs
+    printf '%s\n' '#!/usr/bin/env bash' 'exit 1' > "$sandbox/stub-bin/stat"
+    chmod +x "$sandbox/stub-bin/stat"
+    report=$(PATH="$sandbox/stub-bin:$PATH" pp task --json noop)
+    rm "$sandbox/stub-bin/stat"
+    [[ $report == *'"size_after":null'* &&
+       $report == *'"hash_status_after":"unavailable"'* &&
+       $report == *'"sha256_after":null'* ]] ||
+        fail "stat failure still hashed without known size: $report"
+)
+printf 'ok - C.1 unknown size prevents hashing\n'

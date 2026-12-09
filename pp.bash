@@ -488,7 +488,10 @@ _pp_task_snapshot() {
         if (( ! snap_contained )); then
             snap_hash_status=omitted_containment
             snap_size=null snap_mtime=null
-        elif [[ $snap_size != null ]] && (( snap_size > 16777216 )); then
+        elif [[ $snap_size == null ]]; then
+            # Unknown size (stat failed) must not bypass the hashing cap.
+            snap_hash_status=unavailable
+        elif (( snap_size > 16777216 )); then
             snap_hash_status=omitted_size
         else
             hash=$(sha256sum -- "$resolved_path" 2>/dev/null) || hash=
