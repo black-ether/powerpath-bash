@@ -220,6 +220,17 @@ ln -s "$sandbox/outside-tasks" "$sandbox/linked/.pp/tasks"
     pp task work > /dev/null
     [[ $(cat .pp/runs/.gitignore) == custom ]] ||
         fail 'existing runs .gitignore was overwritten'
+
+    # Failure injection: a PATH stub makes log creation fail even as root.
+    mkdir -p "$sandbox/stub-bin"
+    printf '%s\n' '#!/usr/bin/env bash' 'exit 1' > "$sandbox/stub-bin/mktemp"
+    chmod +x "$sandbox/stub-bin/mktemp"
+    rm -f ran
+    status=0
+    message=$(PATH="$sandbox/stub-bin:$PATH" pp task work 2>&1) || status=$?
+    [[ $status == 1 && ! -e ran &&
+       $message == *'could not create task log'*'task not run'* ]] ||
+        fail "log creation failure was not captured independently: $status $message"
 )
 printf 'ok - project task filesystem hardening\n'
 
