@@ -251,6 +251,8 @@ pp task            # list tasks (never executes task code)
 pp task --json     # list tasks as JSON, for scripts and agents
 pp task build
 pp task --json build
+pp task --stream build   # live output even when piped
+pp task --quiet build    # captured-only output even on a terminal
 pp task --help
 ```
 
@@ -274,8 +276,13 @@ pass through untouched. A failed task, failed verification script, or
 missing required output makes the command fail. Output checks verify
 existence. Use the verification script to check freshness or contents when
 those matter. The JSON report includes exit codes, output checks, the
-starting Git revision when available, and the log path. Logs are written to
-`.pp/runs/`; when `pp` creates that directory it also writes a
+starting Git revision when available, and the log path. On a terminal, task
+output streams live while still being captured to the log; piped output is
+captured only. `--stream` and `--quiet` force either mode, and conflicting
+presentation flags (`--stream` with `--quiet` or `--json`) are rejected.
+In `--json` mode stdout carries only the JSON report and the task reads
+stdin from `/dev/null`, so a prompting task fails fast instead of hanging.
+Logs are written to `.pp/runs/`; when `pp` creates that directory it also writes a
 `.pp/runs/.gitignore` containing `*` so logs stay out of `git status`.
 Symlinked `.pp`, `.pp/tasks`, or `.pp/runs` directories are refused, and a
 malformed check or outputs file is an error before the task runs rather

@@ -181,7 +181,7 @@ _pp_task_prepare_log() {
 _pp_task_usage() {
     printf '%s\n' \
         'Usage: pp task [--json] [--list]' \
-        '       pp task [--json] [--] NAME [ARG ...]' \
+        '       pp task [--json] [--stream | --quiet] [--] NAME [ARG ...]' \
         '       pp task --help' \
         '' \
         'Run a verified project action from .pp/tasks/ in the nearest' \
@@ -198,8 +198,11 @@ _pp_task_usage() {
         '' \
         'Flags are recognised only before NAME; arguments after NAME pass' \
         'through untouched. --json with no NAME prints task discovery as' \
-        'JSON; with a NAME it prints the run report as JSON. Output is' \
-        'captured to a log in .pp/runs/ and summarised.' \
+        'JSON; with a NAME it prints the run report as JSON and the task' \
+        'reads stdin from /dev/null. Output is captured to a log in' \
+        '.pp/runs/ and summarised; on a terminal it also streams live.' \
+        '--stream forces live output, --quiet forces captured-only;' \
+        'conflicting presentation flags are rejected.' \
         '' \
         'Exit codes: 0 success; the task or check exit code on failure;' \
         '1 for a missing output, unknown task, no project, or log failure;' \
@@ -335,8 +338,37 @@ _pp_task_list() {
     if (( json )); then printf ']}\n'; fi
 }
 
+# Run task/check script $1 with the remaining arguments, honouring the
+# caller's presentation mode. Sets the caller's `run_status` to the script's
+# exit code and `log_error` when streamed logging (tee) fails; the two are
+# captured independently so a logging failure never masks the script status.
+_pp_task_exec() {
+    local script=$1
+    shift
+    local -a statuses=()
+    run_status=0
+    if (( stream )); then
+        if (( json )); then
+            command bash -- "$script" "$@" </dev/null 2>&1 | tee -a -- "$log"
+        else
+            command bash -- "$script" "$@" 2>&1 | tee -a -- "$log"
+        fi
+        statuses=("${PIPESTATUS[@]}")
+        run_status=${statuses[0]}
+        if (( statuses[1] != 0 )); then
+            log_error="output logging failed (tee exited ${statuses[1]}); log may be incomplete"
+        fi
+    elif (( json )); then
+        command bash -- "$script" "$@" </dev/null >> "$log" 2>&1 ||
+            run_status=$?
+    else
+        command bash -- "$script" "$@" >> "$log" 2>&1 || run_status=$?
+    fi
+}
+
 _pp_task() (
-    local json=0 list=0 help=0 task project definition output log revision
+    local json=0 list=0 help=0 stream=-1 task project definition output log
+    local revision run_status=0 interrupted=0 log_error=
     local task_status=0 check_status=null result=0 i delimiter= CDPATH=
     local task_error= available=
     local -a outputs=() checks=() names=()
@@ -344,6 +376,18 @@ _pp_task() (
         case $1 in
             --json) json=1; shift ;;
             --list) list=1; shift ;;
+            --stream)
+                if (( stream == 0 )); then
+                    _pp_error 'conflicting pp task options: --stream and --quiet'
+                    return 2
+                fi
+                stream=1; shift ;;
+            --quiet)
+                if (( stream == 1 )); then
+                    _pp_error 'conflicting pp task options: --stream and --quiet'
+                    return 2
+                fi
+                stream=0; shift ;;
             -h|--help) help=1; shift ;;
             --) shift; break ;;
             --*)
@@ -354,6 +398,13 @@ _pp_task() (
         esac
     done
     if (( help )); then _pp_task_usage; return 0; fi
+    if (( stream == 1 && json )); then
+        _pp_error 'conflicting pp task options: --stream and --json'
+        return 2
+    fi
+    if (( stream < 0 )); then
+        if [[ -t 1 ]] && (( ! json )); then stream=1; else stream=0; fi
+    fi
     if (( list )) || (( $# == 0 )); then
         project=$(_pp_task_project) || return
         builtin cd -- "$project" || return 1
@@ -389,13 +440,19 @@ _pp_task() (
     _pp_task_read_outputs "$definition" || { _pp_error "$task_error"; return 2; }
     _pp_task_prepare_log "$task" || return
     revision=$(command git rev-parse --verify HEAD 2>/dev/null) || revision=
-    command bash -- "$definition.bash" "$@" > "$log" 2>&1 || task_status=$?
+    trap 'interrupted=130' INT
+    trap 'interrupted=143' TERM
+    _pp_task_exec "$definition.bash" "$@"
+    task_status=$run_status
     result=$task_status
-    if (( task_status == 0 )) && [[ -f $definition.check.bash ]]; then
-        check_status=0
-        command bash -- "$definition.check.bash" "$@" >> "$log" 2>&1 || check_status=$?
+    if (( interrupted && result == 0 )); then result=$interrupted; fi
+    if (( task_status == 0 && ! interrupted )) && [[ -f $definition.check.bash ]]; then
+        _pp_task_exec "$definition.check.bash" "$@"
+        check_status=$run_status
         result=$check_status
+        if (( interrupted && result == 0 )); then result=$interrupted; fi
     fi
+    trap - INT TERM
     for output in "${outputs[@]}"; do
         if [[ -e ./$output ]]; then
             checks+=(passed)
@@ -404,6 +461,8 @@ _pp_task() (
             if (( result == 0 )); then result=1; fi
         fi
     done
+    if (( result == 0 )) && [[ $log_error ]]; then result=1; fi
+    if [[ $log_error ]]; then _pp_error "warning: $log_error"; fi
 
     if (( json )); then
         printf '{"task":'
@@ -413,6 +472,8 @@ _pp_task() (
         printf ',"exit_code":%d,"task_exit_code":%d,"check_exit_code":%s' "$result" "$task_status" "$check_status"
         printf ',"log":'
         _pp_json_string "${project%/}/$log"
+        printf ',"log_error":'
+        if [[ $log_error ]]; then _pp_json_string "$log_error"; else printf 'null'; fi
         printf ',"outputs":['
         for i in "${!outputs[@]}"; do
             printf '%s{"path":' "$delimiter"
@@ -428,6 +489,7 @@ _pp_task() (
         fi
         for i in "${!outputs[@]}"; do printf '  %s  %q\n' "${checks[i]}" "${outputs[i]}"; done
         printf '  Log  %s/%s\n' "${project%/}" "$log"
+        if [[ $log_error ]]; then printf '  Log error  %s\n' "$log_error"; fi
     fi
     return "$result"
 )

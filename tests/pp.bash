@@ -231,6 +231,7 @@ ln -s "$sandbox/outside-tasks" "$sandbox/linked/.pp/tasks"
     [[ $status == 1 && ! -e ran &&
        $message == *'could not create task log'*'task not run'* ]] ||
         fail "log creation failure was not captured independently: $status $message"
+    rm "$sandbox/stub-bin/mktemp"
 )
 printf 'ok - project task filesystem hardening\n'
 
@@ -299,3 +300,47 @@ mkdir -p "$sandbox/discover/.pp/tasks" "$sandbox/discover/sub" "$sandbox/empty/.
     [[ $status == 1 ]] || fail 'listing outside a project did not exit 1'
 )
 printf 'ok - project task discovery, listing, and help\n'
+
+# Streaming, presentation-flag conflicts, tee failure, and stdin policy.
+mkdir -p "$sandbox/stream/.pp/tasks"
+(
+    cd "$sandbox/stream"
+    printf '%s\n' 'printf "live:%s\n" "$1"; printf "err-line\n" >&2' \
+        > .pp/tasks/talk.bash
+    captured=$(pp task talk hello)
+    [[ $captured != *'live:hello'* && $captured == *'talk exited 0'* ]] ||
+        fail 'piped output was not captured-only by default'
+    streamed=$(pp task --stream talk hello)
+    [[ $streamed == *'live:hello'* && $streamed == *'err-line'* &&
+       $streamed == *'talk exited 0'* ]] || fail '--stream did not stream live output'
+    grep -Fq 'live:hello' .pp/runs/talk.* || fail 'streamed output missing from log'
+    quiet=$(pp task --quiet --quiet talk hello)
+    [[ $quiet != *'live:hello'* ]] || fail '--quiet streamed output'
+    status=0; pp task --stream --quiet talk hello 2>/dev/null || status=$?
+    [[ $status == 2 ]] || fail '--stream --quiet conflict not rejected'
+    status=0; pp task --json --stream talk hello 2>/dev/null || status=$?
+    [[ $status == 2 ]] || fail '--json --stream conflict not rejected'
+    streamed=$(pp task --stream talk --quiet)
+    [[ $streamed == *'live:--quiet'* ]] ||
+        fail 'presentation flag after the name was not passed through'
+
+    # tee failure is captured independently of the task status.
+    printf '%s\n' '#!/usr/bin/env bash' 'cat > /dev/null' 'exit 9' \
+        > "$sandbox/stub-bin/tee"
+    chmod +x "$sandbox/stub-bin/tee"
+    status=0
+    message=$(PATH="$sandbox/stub-bin:$PATH" pp task --stream talk hello 2>&1) ||
+        status=$?
+    [[ $status == 1 && $message == *'talk exited 0'* &&
+       $message == *'tee exited 9'* ]] ||
+        fail "tee failure not captured independently: $status $message"
+    rm "$sandbox/stub-bin/tee"
+
+    printf '%s\n' 'if IFS= read -r line; then printf "%s\n" "$line" > read.txt; else printf "eof\n" > read.txt; fi' \
+        > .pp/tasks/reader.bash
+    printf 'secret\n' | pp task --json reader > /dev/null
+    [[ $(cat read.txt) == eof ]] || fail 'JSON mode did not use /dev/null stdin'
+    printf 'secret\n' | pp task --quiet reader > /dev/null
+    [[ $(cat read.txt) == secret ]] || fail 'non-JSON mode did not inherit stdin'
+)
+printf 'ok - project task streaming and stdin policy\n'
