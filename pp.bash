@@ -1289,6 +1289,11 @@ pp() {
         fi
     fi
     path=${path:-$PWD}
+    # Bookmarks/listings from Git Bash vs WSL use /c/... vs /mnt/c/...;
+    # translate to this environment's form when asd provides the helper.
+    if declare -F _asd_translate_path >/dev/null; then
+        path=$(_asd_translate_path "$path")
+    fi
     if [[ ! -d $path && ! -f $path ]] ||
         ! IFS= read -r -d '' path < <(command realpath -esz -- "$path"); then
         _pp_error "expected an existing file or directory. Use -N to name the current directory."

@@ -181,6 +181,21 @@ _asd_save_filters() (
         mv -f -- "$temp" "$file"
 )
 
+# Bookmarks shared between Git Bash and WSL store paths in the other
+# environment's form (/c/Users/... vs /mnt/c/Users/...). Translate a
+# nonexistent path to this environment's form so asd INDEX still works.
+_asd_translate_path() {
+    local path=$1
+    if [[ -e $path || -L $path ]]; then printf '%s' "$path"; return; fi
+    if [[ -n ${WSL_DISTRO_NAME-}${WSL_INTEROP-} && $path =~ ^/([a-zA-Z])/(.*)$ ]]; then
+        printf '/mnt/%s/%s' "${BASH_REMATCH[1],,}" "${BASH_REMATCH[2]}"
+    elif [[ $OSTYPE == msys* || $OSTYPE == cygwin* ]] && [[ $path =~ ^/mnt/([a-zA-Z])/(.*)$ ]]; then
+        printf '/%s/%s' "${BASH_REMATCH[1],,}" "${BASH_REMATCH[2]}"
+    else
+        printf '%s' "$path"
+    fi
+}
+
 _asd_open_file() {
     local file=$1 win
     case $OSTYPE in
@@ -328,7 +343,7 @@ asd() {
                     printf 'asd: index %q is not in the latest listing; run asd, dsa -i, or pp ls\n' "$target" >&2
                     return 1
                 fi
-                target=${_asd_paths[index]}
+                target=$(_asd_translate_path "${_asd_paths[index]}")
                 if [[ -f $target ]]; then
                     if ! _asd_open_file "$target"; then
                         printf 'asd: could not open %q with the default application\n' "$target" >&2
@@ -340,7 +355,7 @@ asd() {
     fi
 
     if [[ -z $target ]]; then printf 'asd: empty directory argument\n' >&2; return 2; fi
-    case $target in /*) destination=$target ;; *) destination=${PWD%/}/$target ;; esac
+    case $target in /*) destination=$(_asd_translate_path "$target") ;; *) destination=${PWD%/}/$target ;; esac
     if [[ ! -d $destination ]]; then
         printf 'asd: directory not found: %q (your listing may be stale)\n' "$target" >&2
         return 1

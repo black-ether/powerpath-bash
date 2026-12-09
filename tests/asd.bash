@@ -154,4 +154,11 @@ wsl_open_fallback() {
         fail "WSL open did not pass a Windows path: $(cat "$WSL_OPEN_RECORD")"
 }
 run 'WSL default-app open falls back to powershell.exe Invoke-Item' wsl_open_fallback
+cross_env_paths() {
+    equal "$(WSL_DISTRO_NAME=Ubuntu _asd_translate_path /c/Users/ncode/rrg)" /mnt/c/Users/ncode/rrg
+    equal "$(OSTYPE=msys _asd_translate_path /mnt/c/Users/ncode/pp.bash)" /c/Users/ncode/pp.bash
+    equal "$(_asd_translate_path "$root/plain-file")" "$root/plain-file"
+    equal "$(_asd_translate_path /nonexistent/plain)" /nonexistent/plain
+}
+run 'translate Git Bash and WSL path forms for shared bookmarks' cross_env_paths
 printf '1..%d\n' "$count"
