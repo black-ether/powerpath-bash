@@ -1271,6 +1271,16 @@ pp() {
         if [[ -z ${args[0]} ]]; then _pp_usage >&2; return 2; fi
         if (( explicit_path )); then
             name=${args[0]}; named=1
+        elif (( named )) && [[ ${args[0]} =~ ^[0-9]{1,9}$ ]] &&
+            [[ ! -e ${args[0]} && ! -L ${args[0]} ]]; then
+            # pp add INDEX -N NAME, same shorthand as pp add INDEX NAME.
+            path_index=$((10#${args[0]}))
+            path=${_asd_paths[path_index]-}
+            if (( path_index == 0 )) || [[ -z $path ]]; then
+                _pp_error 'index is unavailable. Run asd, dsa -i, or pp ls first.'
+                return 1
+            fi
+            explicit_path=1
         else
             path=${args[0]}
             if (( ! named )) && [[ $path != */* && ! -e $path && ! -L $path ]]; then
