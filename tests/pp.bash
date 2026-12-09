@@ -664,3 +664,15 @@ printf 'ok - C.1 symlinked output snapshot\n'
         fail "stat failure still hashed without known size: $report"
 )
 printf 'ok - C.1 unknown size prevents hashing\n'
+
+# C.1: backslash in a filename must not break hashing.
+(
+    cd "$sandbox/c1"
+    printf 'data\n' > 'back\slash.txt'
+    printf '%s\n' 'back\slash.txt' > .pp/tasks/noop.outputs
+    report=$(pp task --json noop)
+    [[ $report == *'"hash_status_after":"hashed"'* &&
+       $report == *'"change":"unchanged","basis":"sha256"'* ]] ||
+        fail "backslash filename not hashed: $report"
+)
+printf 'ok - C.1 backslash filename hashing\n'

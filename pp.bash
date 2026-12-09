@@ -494,7 +494,9 @@ _pp_task_snapshot() {
         elif (( snap_size > 16777216 )); then
             snap_hash_status=omitted_size
         else
-            hash=$(sha256sum -- "$resolved_path" 2>/dev/null) || hash=
+            # Hash through stdin: sha256sum escapes backslash/newline
+            # filenames in its output, corrupting the parsed digest.
+            hash=$(sha256sum < "$resolved_path" 2>/dev/null) || hash=
             hash=${hash%% *}
             case $hash in
                 *[!0-9a-f]*|'') snap_hash_status=unavailable ;;
