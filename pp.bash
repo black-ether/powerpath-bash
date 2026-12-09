@@ -17,7 +17,7 @@ _pp_usage() {
         '       pp add [-g GROUP] -i INDEX [-N NAME]' \
         '       pp add [-g GROUP] -N NAME -c BASH_COMMAND' \
         '       pp commands [-g GROUP] | pp run [-g GROUP] NAME [ARG ...]' \
-        '       pp task [--json] NAME [ARG ...]' \
+        '       pp task [--json] [--list] | pp task [--json] NAME [ARG ...]' \
         '       pp ls [-g GROUP] [-s] [--color] | pp ls -a' \
         '       pp remove INDEX | pp rename INDEX NEW_NAME' \
         '       pp --update    Update and reload pp from the latest release.' \
@@ -104,7 +104,8 @@ _pp_task_project() {
 }
 
 # Append the declared outputs of $1 (a task definition prefix) to the
-# caller's `outputs` array. A present but unreadable or invalid outputs file
+# caller's `outputs` array, setting the caller's `task_error` on failure.
+# A present but unreadable or invalid outputs file
 # is a configuration error: declared verification is never silently skipped.
 _pp_task_read_outputs() {
     local definition=$1 output
@@ -112,7 +113,7 @@ _pp_task_read_outputs() {
         return 0
     fi
     if [[ ! -f $definition.outputs || ! -r $definition.outputs ]]; then
-        _pp_error "outputs file is not a readable file: $definition.outputs"
+        task_error="outputs file is not a readable file: $definition.outputs"
         return 2
     fi
     while IFS= read -r output || [[ $output ]]; do
@@ -120,12 +121,12 @@ _pp_task_read_outputs() {
         if [[ ! $output || $output == \#* ]]; then continue; fi
         if [[ $output == /* || /$output/ == */../* ||
               $output == . || $output == ./ || $output == */. ]]; then
-            _pp_error "output must be a project-relative path: $output"
+            task_error="output must be a project-relative path: $output"
             return 2
         fi
         outputs+=("$output")
     done < "$definition.outputs" || {
-        _pp_error "could not read outputs file: $definition.outputs"
+        task_error="could not read outputs file: $definition.outputs"
         return 2
     }
 }
@@ -138,7 +139,7 @@ _pp_task_validate_check() {
         return 0
     fi
     if [[ ! -f $definition.check.bash || ! -r $definition.check.bash ]]; then
-        _pp_error "check script is not a readable file: $definition.check.bash"
+        task_error="check script is not a readable file: $definition.check.bash"
         return 2
     fi
 }
@@ -177,12 +178,188 @@ _pp_task_prepare_log() {
     }
 }
 
+_pp_task_usage() {
+    printf '%s\n' \
+        'Usage: pp task [--json] [--list]' \
+        '       pp task [--json] [--] NAME [ARG ...]' \
+        '       pp task --help' \
+        '' \
+        'Run a verified project action from .pp/tasks/ in the nearest' \
+        'ancestor directory that has one. With no NAME, list the tasks.' \
+        'Discovery never executes task code.' \
+        '' \
+        'Task files for a task named build:' \
+        '  .pp/tasks/build.bash        script, run from the project root' \
+        '  .pp/tasks/build.outputs     optional paths that must exist after' \
+        '  .pp/tasks/build.check.bash  optional verification script' \
+        '' \
+        'Add a description with a comment in the first 20 lines:' \
+        '  # desc: Build the release binary' \
+        '' \
+        'Flags are recognised only before NAME; arguments after NAME pass' \
+        'through untouched. --json with no NAME prints task discovery as' \
+        'JSON; with a NAME it prints the run report as JSON. Output is' \
+        'captured to a log in .pp/runs/ and summarised.' \
+        '' \
+        'Exit codes: 0 success; the task or check exit code on failure;' \
+        '1 for a missing output, unknown task, no project, or log failure;' \
+        '2 for usage and configuration errors.'
+}
+
+# Print the `# desc:` description from the first 20 lines of task file $1,
+# or return 1 when none is declared. Reads a bounded prefix only and never
+# executes the file.
+_pp_task_description() {
+    local file=$1 line description count=0
+    [[ -f $file && -r $file ]] || return 1
+    while (( count < 20 )) && { IFS= read -r line || [[ $line ]]; }; do
+        count=$((count + 1))
+        line=${line%$'\r'}
+        if [[ $line =~ ^#[[:space:]]*desc:[[:space:]]*(.*)$ ]]; then
+            description=${BASH_REMATCH[1]}
+            while [[ $description == *[[:space:]] ]]; do
+                description=${description%?}
+            done
+            description=${description//[[:cntrl:]]/ }
+            description=${description:0:200}
+            [[ $description ]] || return 1
+            printf '%s\n' "$description"
+            return 0
+        fi
+    done < "$file"
+    return 1
+}
+
+# Fill the caller's `names` array with the project's task names, sorted.
+# Check scripts and files whose names are not valid task names are excluded.
+# Runs inside the _pp_task subshell, so glob options do not leak.
+_pp_task_names() {
+    local file name
+    local -a found=()
+    unset GLOBIGNORE GLOBSORT || return 1
+    set +f
+    shopt -u dotglob failglob
+    shopt -s nullglob
+    for file in .pp/tasks/*.bash; do
+        name=${file##*/}
+        name=${name%.bash}
+        if [[ $name == *.check ]]; then continue; fi
+        _pp_command_name "$name" 2>/dev/null || continue
+        found+=("$name")
+    done
+    names=()
+    if (( ${#found[@]} )); then
+        while IFS= read -r name; do names+=("$name"); done \
+            < <(printf '%s\n' "${found[@]}" | LC_ALL=C sort)
+    fi
+}
+
+# List the tasks of the project in the current directory. $1 is 1 for JSON
+# discovery, 0 for the human listing. Never executes task code; a malformed
+# task is reported in its own entry instead of blocking the others.
+_pp_task_list() {
+    local json=$1 project=$2 name definition description task_error error
+    local has_check outputs_json delimiter= i width=0 marker
+    local -a names=() outputs=()
+    _pp_task_names || return 1
+    if (( json )); then
+        printf '{"schema":1,"project":'
+        _pp_json_string "$project"
+        printf ',"tasks":['
+    elif (( ${#names[@]} == 0 )); then
+        printf 'No tasks in %s/.pp/tasks\n' "${project%/}"
+        return 0
+    else
+        for name in "${names[@]}"; do
+            if (( ${#name} > width )); then width=${#name}; fi
+        done
+    fi
+    for name in "${names[@]}"; do
+        definition=.pp/tasks/$name
+        error=
+        description=$(_pp_task_description "$definition.bash") || description=
+        if [[ ! -f $definition.bash || ! -r $definition.bash ]]; then
+            error="task script is not a readable file: $definition.bash"
+        fi
+        has_check=0
+        if [[ -e $definition.check.bash || -L $definition.check.bash ]]; then
+            has_check=1
+            task_error=
+            if ! _pp_task_validate_check "$definition"; then
+                error=${error:+$error; }$task_error
+            fi
+        fi
+        outputs=()
+        task_error=
+        if _pp_task_read_outputs "$definition"; then
+            outputs_json='['
+            local output_delimiter=
+            for i in "${!outputs[@]}"; do
+                outputs_json+=$output_delimiter
+                outputs_json+=$( _pp_json_string "${outputs[i]}" )
+                output_delimiter=,
+            done
+            outputs_json+=']'
+        else
+            outputs_json=null
+            error=${error:+$error; }$task_error
+        fi
+        if (( json )); then
+            printf '%s{"name":' "$delimiter"
+            _pp_json_string "$name"
+            printf ',"description":'
+            if [[ $description ]]; then
+                _pp_json_string "$description"
+            else
+                printf 'null'
+            fi
+            printf ',"has_check":%s,"outputs":%s,"error":' \
+                "$([[ $has_check == 1 ]] && printf true || printf false)" \
+                "$outputs_json"
+            if [[ $error ]]; then _pp_json_string "$error"; else printf 'null'; fi
+            printf '}'
+            delimiter=,
+        else
+            printf '%-*s' "$width" "$name"
+            if [[ $description ]]; then printf '  %s' "$description"; fi
+            if (( has_check )); then printf '  [check]'; fi
+            if [[ $outputs_json == null ]]; then
+                printf '  [outputs: invalid]'
+            elif (( ${#outputs[@]} )); then
+                printf '  [outputs: %d]' "${#outputs[@]}"
+            fi
+            if [[ $error ]]; then printf '  [error: %s]' "$error"; fi
+            printf '\n'
+        fi
+    done
+    if (( json )); then printf ']}\n'; fi
+}
+
 _pp_task() (
-    local json=0 task project definition output log revision
+    local json=0 list=0 help=0 task project definition output log revision
     local task_status=0 check_status=null result=0 i delimiter= CDPATH=
-    local -a outputs=() checks=()
-    if [[ ${1-} == --json ]]; then json=1; shift; fi
-    if (( $# == 0 )); then _pp_usage >&2; return 2; fi
+    local task_error= available=
+    local -a outputs=() checks=() names=()
+    while (( $# )); do
+        case $1 in
+            --json) json=1; shift ;;
+            --list) list=1; shift ;;
+            -h|--help) help=1; shift ;;
+            --) shift; break ;;
+            --*)
+                _pp_error "unknown pp task option: $1"
+                _pp_task_usage >&2
+                return 2 ;;
+            *) break ;;
+        esac
+    done
+    if (( help )); then _pp_task_usage; return 0; fi
+    if (( list )) || (( $# == 0 )); then
+        project=$(_pp_task_project) || return
+        builtin cd -- "$project" || return 1
+        _pp_task_list "$json" "$project"
+        return
+    fi
     task=$1
     shift
     _pp_command_name "$task" || return
@@ -191,11 +368,21 @@ _pp_task() (
     builtin cd -- "$project" || return 1
     definition=.pp/tasks/$task
     if [[ ! -f $definition.bash || ! -r $definition.bash ]]; then
-        _pp_error "unknown project task: $task"
+        _pp_task_names
+        if (( ${#names[@]} )); then
+            local IFS=', '
+            available=${names[*]}
+            unset IFS
+        else
+            available=none
+        fi
+        _pp_error "unknown project task: $task (available: $available)"
         return 1
     fi
-    _pp_task_validate_check "$definition" || return
-    _pp_task_read_outputs "$definition" || return
+    task_error=
+    _pp_task_validate_check "$definition" || { _pp_error "$task_error"; return 2; }
+    task_error=
+    _pp_task_read_outputs "$definition" || { _pp_error "$task_error"; return 2; }
     _pp_task_prepare_log "$task" || return
     revision=$(command git rev-parse --verify HEAD 2>/dev/null) || revision=
     command bash -- "$definition.bash" "$@" > "$log" 2>&1 || task_status=$?

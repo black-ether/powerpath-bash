@@ -222,3 +222,64 @@ ln -s "$sandbox/outside-tasks" "$sandbox/linked/.pp/tasks"
         fail 'existing runs .gitignore was overwritten'
 )
 printf 'ok - project task filesystem hardening\n'
+
+# Discovery: listing, JSON, and help never execute task code.
+mkdir -p "$sandbox/discover/.pp/tasks" "$sandbox/discover/sub" "$sandbox/empty/.pp/tasks"
+(
+    cd "$sandbox/discover/sub"
+    tasks=../.pp/tasks
+    printf '%s\n' '#!/usr/bin/env bash' '# desc: Build the thing' \
+        'touch discovered-ran' > "$tasks/build.bash"
+    printf '%s\n' 'dist/thing' > "$tasks/build.outputs"
+    printf '%s\n' 'true' > "$tasks/build.check.bash"
+    printf '%s\n' 'true' > "$tasks/test.bash"
+    printf '%s\n' 'true' > "$tasks/broken.bash"
+    printf '%s\n' '../escape' > "$tasks/broken.outputs"
+    printf '%s\n' 'true' > "$tasks/orphan.check.bash"
+    printf '%s\n' 'true' > "$tasks/not a task.bash"
+    {
+        printf '#!/usr/bin/env bash\n'
+        for i in $(seq 1 25); do printf '# filler %s\n' "$i"; done
+        printf '# desc: Too late\ntrue\n'
+    } > "$tasks/late.bash"
+
+    listing=$(pp task)
+    [[ $listing == *'build'*'Build the thing'*'[check]'*'[outputs: 1]'* ]] ||
+        fail 'human listing missed description or markers'
+    [[ $listing == *'broken'*'[outputs: invalid]'* ]] ||
+        fail 'human listing hid a malformed task'
+    [[ $listing != *orphan* && $listing != *'not a task'* ]] ||
+        fail 'listing included a check script or invalid name'
+    [[ $listing != *'Too late'* ]] || fail 'description read past 20 lines'
+    [[ $(pp task --list) == "$listing" ]] || fail '--list differs from bare pp task'
+    [[ ! -e ../discovered-ran ]] || fail 'discovery executed task code'
+
+    report=$(pp task --json)
+    [[ $report == *'"schema":1'* &&
+       $report == *'"name":"build","description":"Build the thing","has_check":true,"outputs":["dist/thing"],"error":null'* &&
+       $report == *'"name":"test","description":null,"has_check":false,"outputs":[],"error":null'* &&
+       $report == *'"name":"broken","description":null,"has_check":false,"outputs":null,"error":"output must be a project-relative path: ../escape"'* ]] ||
+        fail "JSON discovery shape: $report"
+    [[ ! -e ../discovered-ran ]] || fail 'JSON discovery executed task code'
+
+    help=$(pp task --help)
+    [[ $help == *'Usage: pp task'* && $help == *'# desc:'* ]] || fail 'task help'
+    [[ $(pp task --json --help) == "$help" ]] || fail '--help did not win over --json'
+    status=0; pp task --bogus 2>/dev/null || status=$?
+    [[ $status == 2 ]] || fail 'unknown task option did not exit 2'
+    [[ $(pp task -- test > /dev/null; echo $?) == 0 ]] || fail '-- terminator broke running'
+    message=$(pp task biuld 2>&1) && fail 'unknown task succeeded'
+    [[ $message == *'unknown project task: biuld (available: '*build*test*')'* ]] ||
+        fail "unknown task did not list available tasks: $message"
+)
+(
+    cd "$sandbox/empty"
+    [[ $(pp task) == 'No tasks in '*'/empty/.pp/tasks' ]] || fail 'empty listing'
+    [[ $(pp task --json) == *'"tasks":[]}' ]] || fail 'empty JSON discovery'
+)
+(
+    cd "$sandbox/elsewhere"
+    status=0; pp task 2>/dev/null || status=$?
+    [[ $status == 1 ]] || fail 'listing outside a project did not exit 1'
+)
+printf 'ok - project task discovery, listing, and help\n'

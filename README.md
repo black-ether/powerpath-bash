@@ -247,16 +247,39 @@ Keep project tasks under `.pp/tasks/` in the repository. For a task named
 | `.pp/tasks/build.check.bash` | Optional verification script that runs after the task exits successfully |
 
 ```bash
+pp task            # list tasks (never executes task code)
+pp task --json     # list tasks as JSON, for scripts and agents
 pp task build
 pp task --json build
+pp task --help
 ```
 
+Give a task a description with a comment in its first 20 lines:
+
+```bash
+#!/usr/bin/env bash
+# desc: Build the release binary
+```
+
+The listing shows each task's description and whether it declares a check
+script or outputs. JSON discovery reports `name`, `description` (`null`
+when undeclared), `has_check`, `outputs` (`[]` when none are declared,
+`null` when the outputs file is invalid), and `error` (`null`, or why that
+task's configuration is malformed). One malformed task does not block
+discovery of the others.
+
 You can invoke tasks from project subdirectories and pass arguments after
-the name. A failed task, failed verification script, or missing required
-output makes the command fail. Output checks verify existence. Use the
-verification script to check freshness or contents when those matter.
-The JSON report includes exit codes, output checks, the starting Git
-revision when available, and the log path. Logs are written to `.pp/runs/`.
+the name; flags are recognised only before the name, and arguments after it
+pass through untouched. A failed task, failed verification script, or
+missing required output makes the command fail. Output checks verify
+existence. Use the verification script to check freshness or contents when
+those matter. The JSON report includes exit codes, output checks, the
+starting Git revision when available, and the log path. Logs are written to
+`.pp/runs/`; when `pp` creates that directory it also writes a
+`.pp/runs/.gitignore` containing `*` so logs stay out of `git status`.
+Symlinked `.pp`, `.pp/tasks`, or `.pp/runs` directories are refused, and a
+malformed check or outputs file is an error before the task runs rather
+than silently skipped verification.
 
 ## Numbered directory navigation
 
