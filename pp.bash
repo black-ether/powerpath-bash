@@ -82,6 +82,101 @@ _pp_json_string() {
     printf '%s"' "$value"
 }
 
+# Print the nearest ancestor (including the current directory) containing a
+# .pp/tasks directory. Refuses symlinked .pp or .pp/tasks so task definitions
+# and logs cannot be redirected outside the project tree.
+_pp_task_project() {
+    local project CDPATH=
+    project=$(builtin pwd -P) || return 1
+    while [[ ! -d $project/.pp/tasks ]]; do
+        if [[ $project == / ]]; then
+            _pp_error 'no project with a .pp/tasks directory found'
+            return 1
+        fi
+        project=${project%/*}
+        project=${project:-/}
+    done
+    if [[ -L $project/.pp || -L $project/.pp/tasks ]]; then
+        _pp_error "refusing symlinked .pp or .pp/tasks in $project"
+        return 2
+    fi
+    printf '%s\n' "$project"
+}
+
+# Append the declared outputs of $1 (a task definition prefix) to the
+# caller's `outputs` array. A present but unreadable or invalid outputs file
+# is a configuration error: declared verification is never silently skipped.
+_pp_task_read_outputs() {
+    local definition=$1 output
+    if [[ ! -e $definition.outputs && ! -L $definition.outputs ]]; then
+        return 0
+    fi
+    if [[ ! -f $definition.outputs || ! -r $definition.outputs ]]; then
+        _pp_error "outputs file is not a readable file: $definition.outputs"
+        return 2
+    fi
+    while IFS= read -r output || [[ $output ]]; do
+        output=${output%$'\r'}
+        if [[ ! $output || $output == \#* ]]; then continue; fi
+        if [[ $output == /* || /$output/ == */../* ||
+              $output == . || $output == ./ || $output == */. ]]; then
+            _pp_error "output must be a project-relative path: $output"
+            return 2
+        fi
+        outputs+=("$output")
+    done < "$definition.outputs" || {
+        _pp_error "could not read outputs file: $definition.outputs"
+        return 2
+    }
+}
+
+# A present but malformed check script is a configuration error, detected
+# before the task runs, for the same reason as in _pp_task_read_outputs.
+_pp_task_validate_check() {
+    local definition=$1
+    if [[ ! -e $definition.check.bash && ! -L $definition.check.bash ]]; then
+        return 0
+    fi
+    if [[ ! -f $definition.check.bash || ! -r $definition.check.bash ]]; then
+        _pp_error "check script is not a readable file: $definition.check.bash"
+        return 2
+    fi
+}
+
+# Create .pp/runs and the log file for task $1, setting the caller's `log`.
+# Logging failure is reported independently of task failure and prevents the
+# task from running. A .gitignore is created with the runs directory so logs
+# do not pollute git status; failing to write it only warns.
+_pp_task_prepare_log() {
+    local task=$1
+    if [[ -L .pp/runs ]]; then
+        _pp_error 'refusing symlinked .pp/runs'
+        return 2
+    fi
+    if [[ -e .pp/runs && ! -d .pp/runs ]]; then
+        _pp_error '.pp/runs exists and is not a directory'
+        return 2
+    fi
+    if [[ ! -d .pp/runs ]]; then
+        mkdir -p -- .pp/runs || {
+            _pp_error 'could not create .pp/runs; task not run'
+            return 1
+        }
+    fi
+    if [[ -L .pp/runs ]]; then
+        _pp_error 'refusing symlinked .pp/runs'
+        return 2
+    fi
+    if [[ ! -e .pp/runs/.gitignore && ! -L .pp/runs/.gitignore ]]; then
+        (set -C; printf '*\n' > .pp/runs/.gitignore) 2>/dev/null ||
+            _pp_error 'warning: could not write .pp/runs/.gitignore'
+    fi
+    log=$(mktemp ".pp/runs/$task.XXXXXX") || {
+        _pp_error 'could not create task log in .pp/runs; task not run'
+        return 1
+    }
+}
+
 _pp_task() (
     local json=0 task project definition output log revision
     local task_status=0 check_status=null result=0 i delimiter= CDPATH=
@@ -92,35 +187,16 @@ _pp_task() (
     shift
     _pp_command_name "$task" || return
 
-    project=$(builtin pwd -P) || return 1
-    while [[ ! -d $project/.pp/tasks ]]; do
-        if [[ $project == / ]]; then
-            _pp_error 'no project with a .pp/tasks directory found'
-            return 1
-        fi
-        project=${project%/*}
-        project=${project:-/}
-    done
+    project=$(_pp_task_project) || return
     builtin cd -- "$project" || return 1
     definition=.pp/tasks/$task
     if [[ ! -f $definition.bash || ! -r $definition.bash ]]; then
         _pp_error "unknown project task: $task"
         return 1
     fi
-    if [[ -f $definition.outputs ]]; then
-        while IFS= read -r output || [[ $output ]]; do
-            output=${output%$'\r'}
-            if [[ ! $output || $output == \#* ]]; then continue; fi
-            if [[ $output == /* || /$output/ == */../* ]]; then
-                _pp_error "output must be a project-relative path: $output"
-                return 2
-            fi
-            outputs+=("$output")
-        done < "$definition.outputs" || return 1
-    fi
-
-    mkdir -p -- .pp/runs || return 1
-    log=$(mktemp ".pp/runs/$task.XXXXXX") || return 1
+    _pp_task_validate_check "$definition" || return
+    _pp_task_read_outputs "$definition" || return
+    _pp_task_prepare_log "$task" || return
     revision=$(command git rev-parse --verify HEAD 2>/dev/null) || revision=
     command bash -- "$definition.bash" "$@" > "$log" 2>&1 || task_status=$?
     result=$task_status

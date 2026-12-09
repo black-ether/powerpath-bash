@@ -1,3 +1,4 @@
 /bookmarks
 /bookmarks.*
 /metrics/target/
+.pp/runs/

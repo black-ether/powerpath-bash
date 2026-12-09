@@ -173,3 +173,52 @@ mkdir -p "$sandbox/baseline/.pp/tasks" "$sandbox/baseline/sub" "$sandbox/elsewhe
     [[ $PWD == "$sandbox/baseline/sub" ]] || fail 'task moved caller directory'
 )
 printf 'ok - project task baseline errors and pass-through\n'
+
+# Foundation hardening: symlinked task/log directories and malformed
+# verification configuration stop the task before it runs.
+mkdir -p "$sandbox/hardened/.pp/tasks" "$sandbox/outside-tasks" "$sandbox/outside-runs"
+printf '%s\n' 'touch ran' > "$sandbox/outside-tasks/evil.bash"
+ln -s "$sandbox/outside-tasks" "$sandbox/hardened/.pp/linked-tasks"
+mkdir -p "$sandbox/linked/.pp"
+ln -s "$sandbox/outside-tasks" "$sandbox/linked/.pp/tasks"
+(
+    cd "$sandbox/linked"
+    status=0; pp task evil 2>/dev/null || status=$?
+    [[ $status == 2 && ! -e ran ]] || fail 'symlinked .pp/tasks was not refused'
+)
+(
+    cd "$sandbox/hardened"
+    printf '%s\n' 'touch ran' > .pp/tasks/work.bash
+    ln -s "$sandbox/outside-runs" .pp/runs
+    status=0; pp task work 2>/dev/null || status=$?
+    [[ $status == 2 && ! -e ran && -z $(ls -A "$sandbox/outside-runs") ]] ||
+        fail 'symlinked .pp/runs was not refused'
+    rm .pp/runs
+    printf 'not a directory\n' > .pp/runs
+    status=0; pp task work 2>/dev/null || status=$?
+    [[ $status == 2 && ! -e ran ]] || fail 'non-directory .pp/runs was not refused'
+    rm .pp/runs
+
+    mkdir .pp/tasks/work.check.bash
+    status=0; pp task work 2>/dev/null || status=$?
+    [[ $status == 2 && ! -e ran ]] || fail 'malformed check script was silently ignored'
+    rmdir .pp/tasks/work.check.bash
+    mkdir .pp/tasks/work.outputs
+    status=0; pp task work 2>/dev/null || status=$?
+    [[ $status == 2 && ! -e ran ]] || fail 'malformed outputs file was silently ignored'
+    rmdir .pp/tasks/work.outputs
+    printf '%s\n' '.' > .pp/tasks/work.outputs
+    status=0; pp task work 2>/dev/null || status=$?
+    [[ $status == 2 && ! -e ran ]] || fail 'dot output path was accepted'
+    rm .pp/tasks/work.outputs
+
+    pp task work > /dev/null
+    [[ -f ran && $(cat .pp/runs/.gitignore) == '*' ]] ||
+        fail 'runs .gitignore was not created with the log directory'
+    printf 'custom\n' > .pp/runs/.gitignore
+    rm ran
+    pp task work > /dev/null
+    [[ $(cat .pp/runs/.gitignore) == custom ]] ||
+        fail 'existing runs .gitignore was overwritten'
+)
+printf 'ok - project task filesystem hardening\n'
