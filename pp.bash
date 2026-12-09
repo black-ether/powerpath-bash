@@ -446,6 +446,58 @@ _pp_task_now_ms() {
     esac
 }
 
+# Snapshot declared output $1 into snap_* variables for the caller.
+# `snap_contained` must say whether the output resolves inside the project;
+# external files are never read. Regular files up to 16 MiB are hashed with
+# SHA-256; directories are never recursively hashed and non-regular files
+# are never read, so those observations are metadata-only.
+_pp_task_snapshot() {
+    local stat_out size mtime hash
+    snap_exists=0 snap_type=missing snap_size=null snap_mtime=null
+    snap_hash= snap_hash_status=missing
+    if [[ ! -e ./$1 ]]; then return 0; fi
+    snap_exists=1
+    if (( ! snap_contained )); then
+        # Never stat, read, or hash an external file for the receipt.
+        snap_type=other
+        snap_hash_status=omitted_containment
+        return 0
+    fi
+    if [[ -d ./$1 ]]; then
+        snap_type=directory
+        snap_hash_status=omitted_type
+    elif [[ -f ./$1 ]]; then
+        snap_type=file
+    else
+        snap_type=other
+        snap_hash_status=omitted_type
+    fi
+    stat_out=$(stat -c '%s %Y' -- "./$1" 2>/dev/null) || stat_out=
+    read -r size mtime <<< "$stat_out"
+    case $size in ''|*[!0-9]*) ;; *) [[ $snap_type == directory ]] || snap_size=$size ;; esac
+    case $mtime in ''|*[!0-9-]*) ;; *) snap_mtime=$mtime ;; esac
+    if [[ $snap_type == file ]]; then
+        if (( ! snap_contained )); then
+            snap_hash_status=omitted_containment
+            snap_size=null snap_mtime=null
+        elif [[ $snap_size != null ]] && (( snap_size > 16777216 )); then
+            snap_hash_status=omitted_size
+        else
+            hash=$(sha256sum -- "./$1" 2>/dev/null) || hash=
+            hash=${hash%% *}
+            case $hash in
+                *[!0-9a-f]*|'') snap_hash_status=unavailable ;;
+                *) if (( ${#hash} == 64 )); then
+                       snap_hash=$hash
+                       snap_hash_status=hashed
+                   else
+                       snap_hash_status=unavailable
+                   fi ;;
+            esac
+        fi
+    fi
+}
+
 _pp_task() (
     local json=0 list=0 help=0 stream=-1 task project definition output log
     local revision dirty=null started_at= duration_ms=null now_ms= start_ms=
@@ -455,6 +507,12 @@ _pp_task() (
     local resolved_path= output_is_symlink=0 containment_failed=0
     local -a outputs=() checks=() names=()
     local -a output_symlink=() output_resolved=() output_containment=()
+    local snap_exists snap_type snap_size snap_mtime snap_hash snap_hash_status
+    local snap_contained=1 change basis
+    local -a before_exists=() before_type=() before_size=() before_mtime=()
+    local -a before_hash=() before_hash_status=()
+    local -a after_exists=() after_type=() after_size=() after_mtime=()
+    local -a after_hash=() after_hash_status=() output_change=() output_basis=()
     while (( $# )); do
         case $1 in
             --json) json=1; shift ;;
@@ -527,6 +585,13 @@ _pp_task() (
             return 2
         fi
     done
+    for output in "${outputs[@]}"; do
+        snap_contained=1
+        _pp_task_snapshot "$output"
+        before_exists+=("$snap_exists") before_type+=("$snap_type")
+        before_size+=("$snap_size") before_mtime+=("$snap_mtime")
+        before_hash+=("$snap_hash") before_hash_status+=("$snap_hash_status")
+    done
     # Starting Git state is captured before any run artifacts exist, so
     # the run does not dirty its own receipt.
     revision=$(command git rev-parse --verify HEAD 2>/dev/null) || revision=
@@ -568,6 +633,52 @@ _pp_task() (
         fi
         output_symlink+=("$output_is_symlink")
         output_resolved+=("$resolved_path")
+        if [[ ${output_containment[${#output_containment[@]}-1]} == passed ]]; then
+            snap_contained=1
+        else
+            snap_contained=0
+        fi
+        _pp_task_snapshot "$output"
+        after_exists+=("$snap_exists") after_type+=("$snap_type")
+        after_size+=("$snap_size") after_mtime+=("$snap_mtime")
+        after_hash+=("$snap_hash") after_hash_status+=("$snap_hash_status")
+        i=$((${#after_exists[@]} - 1))
+        if (( ! before_exists[i] && after_exists[i] )); then
+            change=created
+        elif (( before_exists[i] && ! after_exists[i] )); then
+            change=removed
+        elif (( ! before_exists[i] && ! after_exists[i] )); then
+            change=missing
+        elif [[ ${before_type[i]} != "${after_type[i]}" ]]; then
+            change=modified
+        elif [[ ${before_hash[i]} && ${after_hash[i]} ]]; then
+            if [[ ${before_hash[i]} == "${after_hash[i]}" ]]; then
+                change=unchanged
+            else
+                change=modified
+            fi
+        elif [[ ${before_size[i]} != "${after_size[i]}" ||
+                ${before_mtime[i]} != "${after_mtime[i]}" ]]; then
+            change=modified
+        elif [[ ${before_hash_status[i]} == unavailable ||
+                ${after_hash_status[i]} == unavailable ]]; then
+            change=indeterminate
+        else
+            change=unchanged
+        fi
+        if [[ ${before_hash_status[i]} == hashed &&
+              ${after_hash_status[i]} == hashed ]] ||
+           { [[ $change == created || $change == removed ]] &&
+             [[ ${before_hash_status[i]} == hashed ||
+                ${after_hash_status[i]} == hashed ]]; }; then
+            basis=sha256
+        elif (( before_exists[i] || after_exists[i] )); then
+            basis=metadata
+        else
+            basis=none
+        fi
+        output_change+=("$change")
+        output_basis+=("$basis")
         if [[ -e ./$output ]]; then
             checks+=(passed)
         else
@@ -603,7 +714,20 @@ _pp_task() (
             printf ',"status":"%s","symlink":%s,"resolved":' "${checks[i]}" \
                 "$([[ ${output_symlink[i]} == 1 ]] && printf true || printf false)"
             _pp_json_string "${output_resolved[i]}"
-            printf ',"containment":"%s"}' "${output_containment[i]}"
+            printf ',"containment":"%s","change":"%s","basis":"%s"' \
+                "${output_containment[i]}" "${output_change[i]}" "${output_basis[i]}"
+            printf ',"type_before":"%s","type_after":"%s"' \
+                "${before_type[i]}" "${after_type[i]}"
+            printf ',"size_before":%s,"size_after":%s' \
+                "${before_size[i]}" "${after_size[i]}"
+            printf ',"mtime_before":%s,"mtime_after":%s' \
+                "${before_mtime[i]}" "${after_mtime[i]}"
+            printf ',"sha256_before":'
+            if [[ ${before_hash[i]} ]]; then _pp_json_string "${before_hash[i]}"; else printf 'null'; fi
+            printf ',"sha256_after":'
+            if [[ ${after_hash[i]} ]]; then _pp_json_string "${after_hash[i]}"; else printf 'null'; fi
+            printf ',"hash_status_before":"%s","hash_status_after":"%s"}' \
+                "${before_hash_status[i]}" "${after_hash_status[i]}"
             delimiter=,
         done
         printf ']}\n'

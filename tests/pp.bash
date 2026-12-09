@@ -514,3 +514,64 @@ mkdir -p "$sandbox/meta/.pp/tasks"
     [[ $report == *'"dirty":true'* ]] || fail "dirty repo not reported: $report"
 )
 printf 'ok - project task execution metadata\n'
+
+# Output snapshots: change states, hash cap, type omission, unavailable hash.
+mkdir -p "$sandbox/snap/.pp/tasks"
+(
+    cd "$sandbox/snap"
+    printf '%s\n' 'printf "new\n" > created.txt' > .pp/tasks/make.bash
+    printf '%s\n' 'created.txt' 'absent.txt' > .pp/tasks/make.outputs
+    status=0; report=$(pp task --json make) || status=$?
+    [[ $status == 1 && $report == *'"change":"created","basis":"sha256"'* &&
+       $report == *'"change":"missing","basis":"none"'* &&
+       $report == *'"hash_status_before":"missing","hash_status_after":"hashed"'* ]] ||
+        fail "created/missing snapshot wrong: $report"
+
+    printf '%s\n' 'true' > .pp/tasks/make.bash
+    printf '%s\n' 'created.txt' > .pp/tasks/make.outputs
+    report=$(pp task --json make)
+    [[ $report == *'"change":"unchanged","basis":"sha256"'* ]] ||
+        fail "unchanged snapshot wrong: $report"
+    printf '%s\n' 'printf "changed\n" > created.txt' > .pp/tasks/make.bash
+    report=$(pp task --json make)
+    [[ $report == *'"change":"modified","basis":"sha256"'* ]] ||
+        fail "modified snapshot wrong: $report"
+    printf '%s\n' 'rm created.txt' > .pp/tasks/make.bash
+    status=0; report=$(pp task --json make) || status=$?
+    [[ $status == 1 && $report == *'"change":"removed"'* ]] ||
+        fail "removed snapshot wrong: $report"
+
+    mkdir outdir
+    printf '%s\n' 'true' > .pp/tasks/make.bash
+    printf '%s\n' 'outdir' > .pp/tasks/make.outputs
+    report=$(pp task --json make)
+    [[ $report == *'"type_after":"directory","size_before":null,"size_after":null'* &&
+       $report == *'"hash_status_after":"omitted_type"'* &&
+       $report == *'"basis":"metadata"'* ]] ||
+        fail "directory snapshot wrong: $report"
+
+    truncate -s 17M big.bin
+    printf '%s\n' 'big.bin' > .pp/tasks/make.outputs
+    report=$(pp task --json make)
+    [[ $report == *'"hash_status_after":"omitted_size"'* &&
+       $report == *'"sha256_after":null'* && $report == *'"basis":"metadata"'* ]] ||
+        fail "oversized snapshot wrong: $report"
+
+    mkfifo pipe
+    printf '%s\n' 'pipe' > .pp/tasks/make.outputs
+    report=$(pp task --json make)
+    [[ $report == *'"type_after":"other"'* &&
+       $report == *'"hash_status_after":"omitted_type"'* ]] ||
+        fail "fifo snapshot wrong: $report"
+
+    printf 'same\n' > kept.txt
+    printf '%s\n' 'kept.txt' > .pp/tasks/make.outputs
+    printf '%s\n' '#!/usr/bin/env bash' 'exit 1' > "$sandbox/stub-bin/sha256sum"
+    chmod +x "$sandbox/stub-bin/sha256sum"
+    report=$(PATH="$sandbox/stub-bin:$PATH" pp task --json make)
+    rm "$sandbox/stub-bin/sha256sum"
+    [[ $report == *'"change":"indeterminate"'* &&
+       $report == *'"hash_status_before":"unavailable","hash_status_after":"unavailable"'* ]] ||
+        fail "unavailable-hash snapshot wrong: $report"
+)
+printf 'ok - project task output snapshots\n'
