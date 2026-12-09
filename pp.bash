@@ -180,7 +180,9 @@ _pp_task_prepare_log() {
 
 _pp_task_usage() {
     printf '%s\n' \
-        'Usage: pp task [--json] [--list]' \
+        'Usage: pp task list [--json]' \
+        '       pp task run [--json] [--stream | --quiet] NAME [ARG ...]' \
+        '       pp task [--json] [--list]            (concise form)' \
         '       pp task [--json] [--stream | --quiet] [--] NAME [ARG ...]' \
         '       pp task --help' \
         '' \
@@ -538,7 +540,7 @@ _pp_task_json_output() {
 }
 
 _pp_task() (
-    local json=0 list=0 help=0 stream=-1 task project definition output log
+    local json=0 list=0 help=0 stream=-1 explicit= task project definition output log
     local revision dirty=null started_at= duration_ms=null now_ms= start_ms=
     local run_status=0 interrupted=0 log_error= log_tail=
     local task_status=0 check_status=null result=0 i delimiter= CDPATH=
@@ -552,6 +554,19 @@ _pp_task() (
     local -a before_hash=() before_hash_status=()
     local -a after_exists=() after_type=() after_size=() after_mtime=()
     local -a after_hash=() after_hash_status=() output_change=() output_basis=()
+    # Explicit grammar: `pp task list [--json]` and
+    # `pp task run [--json] NAME [ARG ...]`. The concise forms (`pp task`,
+    # `pp task NAME`) keep working. Tasks actually named `list` or `run`
+    # are run unambiguously with `pp task run list` / `pp task run run`
+    # (or `pp task -- list`); bare `pp task list` always lists.
+    if [[ ${1-} == list ]]; then
+        explicit=list
+        list=1
+        shift
+    elif [[ ${1-} == run ]]; then
+        explicit=run
+        shift
+    fi
     while (( $# )); do
         case $1 in
             --json) json=1; shift ;;
@@ -584,6 +599,18 @@ _pp_task() (
     fi
     if (( stream < 0 )); then
         if [[ -t 1 ]] && (( ! json )); then stream=1; else stream=0; fi
+    fi
+    if [[ $explicit == list ]] && (( $# )); then
+        _pp_error "pp task list takes no task name; to run a task named '$1': pp task run $1"
+        return 2
+    fi
+    if [[ $explicit == run ]] && (( list )); then
+        _pp_error 'pp task run does not take --list; to list tasks: pp task list'
+        return 2
+    fi
+    if [[ $explicit == run ]] && (( $# == 0 )); then
+        _pp_error 'pp task run requires a task name; example: pp task run build'
+        return 2
     fi
     if (( list )) || (( $# == 0 )); then
         project=$(_pp_task_project) || return

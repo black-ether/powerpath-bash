@@ -707,3 +707,36 @@ printf 'ok - C.1 check script disappearance\n'
         fail "rewritten check script silently passed: $status $report"
 )
 printf 'ok - C.1 check script rewrite\n'
+
+# Explicit list/run grammar and list/run task-name conflicts.
+mkdir -p "$sandbox/grammar/.pp/tasks"
+(
+    cd "$sandbox/grammar"
+    printf '%s\n' '# desc: Build it' 'printf "built:%s\n" "$1"' > .pp/tasks/build.bash
+    printf '%s\n' 'printf "task-list:%s\n" "$1"' > .pp/tasks/list.bash
+    printf '%s\n' 'printf "task-run:%s\n" "$1"' > .pp/tasks/run.bash
+    listing=$(pp task list)
+    [[ $listing == *'build'*'Build it'* ]] || fail "pp task list failed: $listing"
+    report=$(pp task list --json)
+    [[ $report == *'"name":"build"'* ]] || fail "pp task list --json failed: $report"
+    out=$(pp task run --stream build hello)
+    [[ $out == *'built:hello'* ]] || fail "pp task run failed: $out"
+    report=$(pp task run --json build hello)
+    [[ $report == *'"task":"build"'*'"exit_code":0'* ]] ||
+        fail "pp task run --json failed: $report"
+    out=$(pp task run --stream list x)
+    [[ $out == *'task-list:x'* ]] || fail "task named list not runnable: $out"
+    out=$(pp task run --stream run y)
+    [[ $out == *'task-run:y'* ]] || fail "task named run not runnable: $out"
+    out=$(pp task --stream -- list z)
+    [[ $out == *'task-list:z'* ]] || fail "pp task -- list failed: $out"
+    out=$(pp task --stream build concise)
+    [[ $out == *'built:concise'* ]] || fail 'concise form broke'
+    status=0; message=$(pp task run 2>&1) || status=$?
+    [[ $status == 2 && $message == *'pp task run build'* ]] ||
+        fail "bare pp task run not a usage error: $status $message"
+    status=0; message=$(pp task list build 2>&1) || status=$?
+    [[ $status == 2 && $message == *'pp task run build'* ]] ||
+        fail "pp task list NAME not a usage error: $status $message"
+)
+printf 'ok - explicit pp task list/run grammar\n'
