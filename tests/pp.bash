@@ -489,3 +489,28 @@ printf 'inside\n' > "$sandbox/contain/proj/real/thing"
         fail "containment failure not in summary: $summary"
 )
 printf 'ok - project task output containment\n'
+
+# Execution metadata: schema/project/dirty/started_at/duration, with Git
+# state captured before run artifacts are created.
+mkdir -p "$sandbox/meta/.pp/tasks"
+(
+    cd "$sandbox/meta"
+    printf '%s\n' 'true' > .pp/tasks/noop.bash
+    report=$(pp task --json noop)
+    [[ $report == *'"schema":1'* && $report == *'"project":"'* &&
+       $report == *'"revision":null,"dirty":null'* &&
+       $report == *'"started_at":"'*'Z","duration_ms":'[0-9]* ]] ||
+        fail "non-git execution metadata wrong: $report"
+    git init -q
+    git config user.email test@example.invalid
+    git config user.name Test
+    git add .pp
+    git commit -qm init
+    report=$(pp task --json noop)
+    [[ $report == *'"dirty":false'* ]] ||
+        fail "clean repo reported dirty (artifacts captured?): $report"
+    printf 'change\n' > dirty.txt
+    report=$(pp task --json noop)
+    [[ $report == *'"dirty":true'* ]] || fail "dirty repo not reported: $report"
+)
+printf 'ok - project task execution metadata\n'

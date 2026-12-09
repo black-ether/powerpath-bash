@@ -430,9 +430,26 @@ _pp_task_contained() {
        $resolved_path == "$project"/* ]]
 }
 
+# Set `now_ms` to epoch milliseconds, or empty when no usable clock.
+_pp_task_now_ms() {
+    local raw
+    now_ms=
+    raw=$(date +%s%N 2>/dev/null) || return 0
+    case $raw in
+        *[!0-9]*|'') ;;
+        *) now_ms=$((raw / 1000000)); return 0 ;;
+    esac
+    raw=$(date +%s 2>/dev/null) || return 0
+    case $raw in
+        *[!0-9]*|'') ;;
+        *) now_ms=$((raw * 1000)) ;;
+    esac
+}
+
 _pp_task() (
     local json=0 list=0 help=0 stream=-1 task project definition output log
-    local revision run_status=0 interrupted=0 log_error= log_tail=
+    local revision dirty=null started_at= duration_ms=null now_ms= start_ms=
+    local run_status=0 interrupted=0 log_error= log_tail=
     local task_status=0 check_status=null result=0 i delimiter= CDPATH=
     local task_error= available=
     local resolved_path= output_is_symlink=0 containment_failed=0
@@ -510,8 +527,20 @@ _pp_task() (
             return 2
         fi
     done
-    _pp_task_prepare_log "$task" || return
+    # Starting Git state is captured before any run artifacts exist, so
+    # the run does not dirty its own receipt.
     revision=$(command git rev-parse --verify HEAD 2>/dev/null) || revision=
+    if command git rev-parse --git-dir >/dev/null 2>&1; then
+        local git_status
+        if git_status=$(command git status --porcelain=v1 \
+                --untracked-files=normal 2>/dev/null); then
+            if [[ $git_status ]]; then dirty=true; else dirty=false; fi
+        fi
+    fi
+    started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || started_at=
+    _pp_task_now_ms
+    start_ms=$now_ms
+    _pp_task_prepare_log "$task" || return
     trap 'interrupted=130' INT
     trap 'interrupted=143' TERM
     _pp_task_exec "$definition.bash" "$@"
@@ -525,6 +554,10 @@ _pp_task() (
         if (( interrupted && result == 0 )); then result=$interrupted; fi
     fi
     trap - INT TERM
+    _pp_task_now_ms
+    if [[ $start_ms && $now_ms ]] && (( now_ms >= start_ms )); then
+        duration_ms=$((now_ms - start_ms))
+    fi
     for output in "${outputs[@]}"; do
         if _pp_task_resolve_output "$output" && _pp_task_contained; then
             output_containment+=(passed)
@@ -547,10 +580,15 @@ _pp_task() (
     if (( result != 0 )); then _pp_task_log_tail; fi
 
     if (( json )); then
-        printf '{"task":'
+        printf '{"schema":1,"task":'
         _pp_json_string "$task"
+        printf ',"project":'
+        _pp_json_string "$project"
         printf ',"revision":'
         if [[ $revision ]]; then _pp_json_string "$revision"; else printf 'null'; fi
+        printf ',"dirty":%s,"started_at":' "$dirty"
+        if [[ $started_at ]]; then _pp_json_string "$started_at"; else printf 'null'; fi
+        printf ',"duration_ms":%s' "$duration_ms"
         printf ',"exit_code":%d,"task_exit_code":%d,"check_exit_code":%s' "$result" "$task_status" "$check_status"
         printf ',"log":'
         _pp_json_string "${project%/}/$log"
