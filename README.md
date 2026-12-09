@@ -299,7 +299,15 @@ never hashed. The report states the observation basis (`sha256`,
 Observation is evidence, not correctness: *unchanged does not mean stale*,
 *modified does not mean correct*, and metadata-only observation cannot see
 content changes that preserve size and mtime. Use the verification script
-to check freshness or contents when those matter. On a terminal, task
+to check freshness or contents when those matter.
+
+The verification script itself is fingerprinted before the run and
+compared before it executes: if it disappears, becomes invalid, or changes
+during the run, verification is reported as `unavailable` and the run
+fails. If the initial fingerprint cannot be collected, the integrity
+comparison is unavailable and is skipped — that is **not** successful
+integrity verification, and a passing check in that case says nothing
+about whether the script changed during the run. On a terminal, task
 output streams live while still being captured to the log; piped output is
 captured only. `--stream` and `--quiet` force either mode, and conflicting
 presentation flags (`--stream` with `--quiet` or `--json`) are rejected.
