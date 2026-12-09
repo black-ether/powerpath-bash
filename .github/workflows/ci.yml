@@ -29,7 +29,7 @@ jobs:
       - name: Run Bash tests (Git Bash)
         run: |
           bash --version | head -1
-          status=0; for suite in tests/*.bash; do echo "== $suite"; if bash "$suite"; then echo "PASS $suite"; else echo "FAIL $suite"; status=1; fi; done; exit $status
+          status=0; for suite in tests/*.bash; do echo "== $suite"; if bash "$suite"; then echo "PASS $suite"; else echo "FAIL $suite"; bash -x "$suite" 2>&1 | tail -30; status=1; fi; done; exit $status
 
   bash-4-4:
     runs-on: ubuntu-latest
