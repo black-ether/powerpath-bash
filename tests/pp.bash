@@ -676,3 +676,23 @@ printf 'ok - C.1 unknown size prevents hashing\n'
         fail "backslash filename not hashed: $report"
 )
 printf 'ok - C.1 backslash filename hashing\n'
+
+# C.1: declared verification must not silently disappear during the run.
+mkdir -p "$sandbox/c1check/.pp/tasks"
+(
+    cd "$sandbox/c1check"
+    printf '%s\n' 'rm .pp/tasks/make.check.bash' > .pp/tasks/make.bash
+    printf '%s\n' 'true' > .pp/tasks/make.check.bash
+    status=0; report=$(pp task --json make) || status=$?
+    [[ $status == 1 && $report == *'"check_status":"unavailable"'* &&
+       $report == *'"check_exit_code":null'* ]] ||
+        fail "deleted check script silently passed: $status $report"
+
+    printf '%s\n' 'rm .pp/tasks/make.check.bash; ln -s no-such-file .pp/tasks/make.check.bash' \
+        > .pp/tasks/make.bash
+    printf '%s\n' 'true' > .pp/tasks/make.check.bash
+    status=0; summary=$(pp task make 2>&1) || status=$?
+    [[ $status == 1 && $summary == *'Verification script unavailable'* ]] ||
+        fail "invalidated check script silently passed: $status $summary"
+)
+printf 'ok - C.1 check script disappearance\n'

@@ -542,7 +542,7 @@ _pp_task() (
     local revision dirty=null started_at= duration_ms=null now_ms= start_ms=
     local run_status=0 interrupted=0 log_error= log_tail=
     local task_status=0 check_status=null result=0 i delimiter= CDPATH=
-    local task_error= available= has_check=0 check_word= outputs_word= containment_word=
+    local task_error= available= has_check=0 check_unavailable= check_word= outputs_word= containment_word=
     local resolved_path= output_is_symlink=0 containment_failed=0
     local -a outputs=() checks=() names=()
     local -a output_symlink=() output_resolved=() output_containment=()
@@ -653,11 +653,20 @@ _pp_task() (
     task_status=$run_status
     result=$task_status
     if (( interrupted && result == 0 )); then result=$interrupted; fi
-    if (( task_status == 0 && ! interrupted )) && [[ -f $definition.check.bash ]]; then
-        _pp_task_exec "$definition.check.bash" "$@"
-        check_status=$run_status
-        result=$check_status
-        if (( interrupted && result == 0 )); then result=$interrupted; fi
+    if (( task_status == 0 && ! interrupted && has_check )); then
+        # Declared verification must not silently disappear or become
+        # invalid during the run and still allow a successful result.
+        task_error=
+        if [[ ! -f $definition.check.bash ]] ||
+           ! _pp_task_validate_check "$definition"; then
+            check_unavailable=${task_error:-"check script disappeared during the run: $definition.check.bash"}
+            result=1
+        else
+            _pp_task_exec "$definition.check.bash" "$@"
+            check_status=$run_status
+            result=$check_status
+            if (( interrupted && result == 0 )); then result=$interrupted; fi
+        fi
     fi
     trap - INT TERM
     _pp_task_now_ms
@@ -732,6 +741,8 @@ _pp_task() (
     if (( result != 0 )); then _pp_task_log_tail; fi
     if (( ! has_check )); then
         check_word=absent
+    elif [[ $check_unavailable ]]; then
+        check_word=unavailable
     elif [[ $check_status == null ]]; then
         check_word=skipped
     elif (( check_status == 0 )); then
@@ -817,6 +828,8 @@ _pp_task() (
         fi
         if [[ $check_status != null ]]; then
             printf '  Verification script exited %d\n' "$check_status"
+        elif [[ $check_word == unavailable ]]; then
+            printf '  Verification script unavailable: %s\n' "$check_unavailable"
         elif [[ $check_word == skipped ]]; then
             printf '  Verification script skipped\n'
         fi
