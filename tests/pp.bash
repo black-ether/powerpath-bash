@@ -670,6 +670,10 @@ printf 'ok - C.1 symlinked output snapshot\n'
 printf 'ok - C.1 unknown size prevents hashing\n'
 
 # C.1: backslash in a filename must not break hashing.
+# (Backslash is a path separator on Windows; such a filename cannot exist.)
+if [[ $OSTYPE == msys* || $OSTYPE == cygwin* ]]; then
+    printf 'ok - C.1 backslash filename hashing skipped (Windows path separator)\n'
+else
 (
     cd "$sandbox/c1"
     printf 'data\n' > 'back\slash.txt'
@@ -680,6 +684,7 @@ printf 'ok - C.1 unknown size prevents hashing\n'
         fail "backslash filename not hashed: $report"
 )
 printf 'ok - C.1 backslash filename hashing\n'
+fi
 
 # C.1: declared verification must not silently disappear during the run.
 mkdir -p "$sandbox/c1check/.pp/tasks"
