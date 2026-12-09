@@ -17,6 +17,7 @@ _pp_usage() {
         '       pp add [-g GROUP] -i INDEX [-N NAME]' \
         '       pp add [-g GROUP] -N NAME -c BASH_COMMAND' \
         '       pp commands [-g GROUP] | pp run [-g GROUP] NAME [ARG ...]' \
+        '       pp task [--json] NAME [ARG ...]' \
         '       pp ls [-g GROUP] [-s] [--color] | pp ls -a' \
         '       pp remove INDEX | pp rename INDEX NEW_NAME' \
         '       pp --update    Update and reload pp from the latest release.' \
@@ -64,6 +65,104 @@ _pp_list_commands() (
     for bookmark in "$directory"/*; do
         if [[ -f $bookmark && ! -L $bookmark ]]; then printf '%s\n' "${bookmark##*/}" || return 1; fi
     done
+)
+
+_pp_json_string() {
+    local LC_ALL=C value=$1 before escape
+    value=${value//\\/\\\\}
+    value=${value//\"/\\\"}
+    printf '"'
+    while [[ $value == *[[:cntrl:]]* ]]; do
+        before=${value%%[[:cntrl:]]*}
+        value=${value#"$before"}
+        printf -v escape '\\u%04x' "'${value:0:1}"
+        printf '%s%s' "$before" "$escape"
+        value=${value:1}
+    done
+    printf '%s"' "$value"
+}
+
+_pp_task() (
+    local json=0 task project definition output log revision
+    local task_status=0 check_status=null result=0 i delimiter= CDPATH=
+    local -a outputs=() checks=()
+    if [[ ${1-} == --json ]]; then json=1; shift; fi
+    if (( $# == 0 )); then _pp_usage >&2; return 2; fi
+    task=$1
+    shift
+    _pp_command_name "$task" || return
+
+    project=$(builtin pwd -P) || return 1
+    while [[ ! -d $project/.pp/tasks ]]; do
+        if [[ $project == / ]]; then
+            _pp_error 'no project with a .pp/tasks directory found'
+            return 1
+        fi
+        project=${project%/*}
+        project=${project:-/}
+    done
+    builtin cd -- "$project" || return 1
+    definition=.pp/tasks/$task
+    if [[ ! -f $definition.bash || ! -r $definition.bash ]]; then
+        _pp_error "unknown project task: $task"
+        return 1
+    fi
+    if [[ -f $definition.outputs ]]; then
+        while IFS= read -r output || [[ $output ]]; do
+            output=${output%$'\r'}
+            if [[ ! $output || $output == \#* ]]; then continue; fi
+            if [[ $output == /* || /$output/ == */../* ]]; then
+                _pp_error "output must be a project-relative path: $output"
+                return 2
+            fi
+            outputs+=("$output")
+        done < "$definition.outputs" || return 1
+    fi
+
+    mkdir -p -- .pp/runs || return 1
+    log=$(mktemp ".pp/runs/$task.XXXXXX") || return 1
+    revision=$(command git rev-parse --verify HEAD 2>/dev/null) || revision=
+    command bash -- "$definition.bash" "$@" > "$log" 2>&1 || task_status=$?
+    result=$task_status
+    if (( task_status == 0 )) && [[ -f $definition.check.bash ]]; then
+        check_status=0
+        command bash -- "$definition.check.bash" "$@" >> "$log" 2>&1 || check_status=$?
+        result=$check_status
+    fi
+    for output in "${outputs[@]}"; do
+        if [[ -e ./$output ]]; then
+            checks+=(passed)
+        else
+            checks+=(missing)
+            if (( result == 0 )); then result=1; fi
+        fi
+    done
+
+    if (( json )); then
+        printf '{"task":'
+        _pp_json_string "$task"
+        printf ',"revision":'
+        if [[ $revision ]]; then _pp_json_string "$revision"; else printf 'null'; fi
+        printf ',"exit_code":%d,"task_exit_code":%d,"check_exit_code":%s' "$result" "$task_status" "$check_status"
+        printf ',"log":'
+        _pp_json_string "${project%/}/$log"
+        printf ',"outputs":['
+        for i in "${!outputs[@]}"; do
+            printf '%s{"path":' "$delimiter"
+            _pp_json_string "${outputs[i]}"
+            printf ',"status":"%s"}' "${checks[i]}"
+            delimiter=,
+        done
+        printf ']}\n'
+    else
+        printf '%s exited %d\n' "$task" "$task_status"
+        if [[ $check_status != null ]]; then
+            printf '  Verification script exited %d\n' "$check_status"
+        fi
+        for i in "${!outputs[@]}"; do printf '  %s  %q\n' "${checks[i]}" "${outputs[i]}"; done
+        printf '  Log  %s/%s\n' "${project%/}" "$log"
+    fi
+    return "$result"
 )
 
 # Each record is stored as three NUL-terminated fields. Paths and labels can
@@ -291,6 +390,7 @@ pp() {
     if (( $# )); then shift; fi
     case $action in
         -h|--help|help) _pp_usage; return 0 ;;
+        task) _pp_task "$@"; return ;;
         add|ls|list|remove|rename|commands|run) ;;
         *) _pp_usage >&2; return 2 ;;
     esac

@@ -99,3 +99,40 @@ cp "$repo/pp.bash" "$sandbox/test checkout/pp.bash"
     grep -Fq '1  local' "$view" || fail 'could not read the checkout store'
 )
 printf 'ok - path bookmarks and shared asd indices\n'
+
+mkdir -p "$sandbox/project/.pp/tasks" "$sandbox/project/subdir"
+(
+    cd "$sandbox/project/subdir"
+    tasks=../.pp/tasks
+    printf '%s\n' 'printf "%s\n" "$1" > "build result"; printf "built\n"' > "$tasks/build.bash"
+    printf '%s\n' 'build result' > "$tasks/build.outputs"
+    printf '%s\n' 'grep -Fx -- "$1" "build result"' > "$tasks/build.check.bash"
+    report=$(pp task --json build 'two words')
+    [[ $report == *'"exit_code":0,"task_exit_code":0,"check_exit_code":0'* &&
+       $report == *'{"path":"build result","status":"passed"}'* ]] || fail 'successful task report'
+    [[ $(cat '../build result') == 'two words' ]] || fail 'task ignored its argument or project root'
+    grep -Fq 'built' ../.pp/runs/build.* || fail 'missing task log'
+    [[ $PWD == "$sandbox/project/subdir" ]] || fail 'task moved caller directory'
+
+    printf '%s\n' 'true' > "$tasks/missing.bash"
+    printf '%s\n' 'absent' > "$tasks/missing.outputs"
+    status=0
+    report=$(pp task --json missing) || status=$?
+    [[ $status == 1 && $report == *'"exit_code":1,"task_exit_code":0'* &&
+       $report == *'{"path":"absent","status":"missing"}'* ]] || fail 'missing output passed'
+
+    printf '%s\n' 'true' > "$tasks/invalid.bash"
+    printf '%s\n' 'exit 9' > "$tasks/invalid.check.bash"
+    printf '%s\n' 'build result' > "$tasks/invalid.outputs"
+    status=0
+    report=$(pp task --json invalid) || status=$?
+    [[ $status == 9 && $report == *'"check_exit_code":9'* ]] || fail 'verification failure was ignored'
+
+    printf '%s\n' 'exit 7' > "$tasks/failed.bash"
+    printf '%s\n' 'touch checker-ran' > "$tasks/failed.check.bash"
+    status=0
+    report=$(pp task --json failed) || status=$?
+    [[ $status == 7 && $report == *'"task_exit_code":7,"check_exit_code":null'* &&
+       ! -e ../checker-ran ]] || fail 'task failure was ignored or verification ran'
+)
+printf 'ok - project task results, logs, and verification\n'

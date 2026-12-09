@@ -235,6 +235,29 @@ its code within that group. Commands saved without `-g` use the default
 group. Command bookmarks live in `bookmarks.commands` beside the path
 bookmark store, with named groups under `bookmarks.commands/.groups/`.
 
+### Project tasks
+
+Keep project tasks under `.pp/tasks/` in the repository. For a task named
+`build`, use these files:
+
+| File | Purpose |
+| --- | --- |
+| `.pp/tasks/build.bash` | Bash script to run from the project root |
+| `.pp/tasks/build.outputs` | Optional project-relative paths that must exist after the task, one per line |
+| `.pp/tasks/build.check.bash` | Optional verification script that runs after the task exits successfully |
+
+```bash
+pp task build
+pp task --json build
+```
+
+You can invoke tasks from project subdirectories and pass arguments after
+the name. A failed task, failed verification script, or missing required
+output makes the command fail. Output checks verify existence. Use the
+verification script to check freshness or contents when those matter.
+The JSON report includes exit codes, output checks, the starting Git
+revision when available, and the log path. Logs are written to `.pp/runs/`.
+
 ## Numbered directory navigation
 
 ```bash
