@@ -783,7 +783,7 @@ printf 'ok - pp task help and error examples\n'
     mkdir -p 2
     pp add 2 literal-two
     pp ls > "$view"
-    grep -Fq "$sandbox/current/2" "$view" ||
+    grep -Fq 'literal-two' "$view" && grep -Fq 'current/2' "$view" ||
         fail 'literal numeric path lost to index shorthand'
 )
 printf 'ok - pp add INDEX NAME shorthand\n'
