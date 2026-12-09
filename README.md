@@ -187,6 +187,7 @@ pp add project                    # name the current directory project
 pp add notes.txt                  # bookmark an existing file
 pp add "$HOME/Documents" docs      # save a path with a custom name
 pp add -i 2 -N project            # bookmark entry 2 with a custom name
+pp add 2 project                  # same, shorthand (INDEX NAME)
 pp add -g work                    # bookmark the current directory in work
 pp ls                             # show default bookmarks with their indices
 pp ls -g work -s                   # show work bookmarks and apparent sizes

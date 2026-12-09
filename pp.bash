@@ -15,9 +15,10 @@ _pp_usage() {
         'Usage: pp add [-g GROUP] [PATH [NAME] | NAME]' \
         '       pp add [-g GROUP] [-p PATH] [-N NAME]' \
         '       pp add [-g GROUP] -i INDEX [-N NAME]' \
+        '       pp add [-g GROUP] INDEX NAME    (same as -i INDEX -N NAME)' \
         '       pp add [-g GROUP] -N NAME -c BASH_COMMAND' \
         '       pp commands [-g GROUP] | pp run [-g GROUP] NAME [ARG ...]' \
-        '       pp task [--json] [--list] | pp task [--json] NAME [ARG ...]' \
+        '       pp task list [--json] | pp task run [--json] NAME [ARG ...]' \
         '       pp ls [-g GROUP] [-s] [--color] | pp ls -a' \
         '       pp remove INDEX | pp rename INDEX NEW_NAME' \
         '       pp --update    Update and reload pp from the latest release.' \
@@ -1253,6 +1254,19 @@ pp() {
     if (( ${#args[@]} == 2 )); then
         path=${args[0]}; name=${args[1]}; named=1
         if [[ -z $path || -z $name ]]; then _pp_usage >&2; return 2; fi
+        # Shorthand: pp add INDEX NAME == pp add -i INDEX -N NAME, using
+        # the latest asd/dsa -i/pp ls listing. A literal existing path
+        # named like a number keeps its old meaning and wins.
+        if [[ $path =~ ^[0-9]{1,9}$ ]] && (( ! explicit_path )) &&
+            [[ ! -e $path && ! -L $path ]]; then
+            path_index=$((10#$path))
+            path=${_asd_paths[path_index]-}
+            if (( path_index == 0 )) || [[ -z $path ]]; then
+                _pp_error 'index is unavailable. Run asd, dsa -i, or pp ls first.'
+                return 1
+            fi
+            explicit_path=1
+        fi
     elif (( ${#args[@]} == 1 )); then
         if [[ -z ${args[0]} ]]; then _pp_usage >&2; return 2; fi
         if (( explicit_path )); then

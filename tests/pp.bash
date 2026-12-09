@@ -762,3 +762,23 @@ printf 'ok - explicit pp task list/run grammar\n'
         fail "unknown-task error lacks guidance: $message"
 )
 printf 'ok - pp task help and error examples\n'
+
+# pp add INDEX NAME is shorthand for pp add -i INDEX -N NAME.
+(
+    cd "$sandbox/current"
+    asd > /dev/null
+    pp add 1 shorthand-doc
+    pp ls > "$view"
+    grep -Fq 'shorthand-doc' "$view" || fail 'pp add INDEX NAME did not bookmark'
+    grep -Fq "$sandbox/current/notes.txt" "$view" ||
+        fail 'pp add INDEX NAME bookmarked the wrong path'
+    status=0; message=$(pp add 99 nope 2>&1) || status=$?
+    [[ $status == 1 && $message == *'index is unavailable'* ]] ||
+        fail "pp add with unavailable index not an error: $message"
+    mkdir -p 2
+    pp add 2 literal-two
+    pp ls > "$view"
+    grep -Fq "$sandbox/current/2" "$view" ||
+        fail 'literal numeric path lost to index shorthand'
+)
+printf 'ok - pp add INDEX NAME shorthand\n'
