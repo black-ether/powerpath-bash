@@ -15,6 +15,8 @@ _pp_usage() {
         'Usage: pp add [-g GROUP] [PATH [NAME] | NAME]' \
         '       pp add [-g GROUP] [-p PATH] [-N NAME]' \
         '       pp add [-g GROUP] -i INDEX [-N NAME]' \
+        '       pp add [-g GROUP] -N NAME -c BASH_COMMAND' \
+        '       pp commands [-g GROUP] | pp run [-g GROUP] NAME [ARG ...]' \
         '       pp ls [-g GROUP] [-s] [--color] | pp ls -a' \
         '       pp remove INDEX | pp rename INDEX NEW_NAME' \
         '       pp --update    Update and reload pp from the latest release.' \
@@ -22,6 +24,47 @@ _pp_usage() {
 }
 
 _pp_error() { printf 'pp: %s\n' "$*" >&2; }
+
+_pp_command_name() {
+    local LC_ALL=C
+    if [[ ! $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]; then
+        _pp_error "command ${2:-names} must start with a letter or digit and may contain letters, digits, dots, underscores, and hyphens"
+        return 2
+    fi
+}
+
+_pp_command_directory() {
+    if [[ $1 == default ]]; then
+        printf '%s.commands\n' "$db"
+    else
+        printf '%s.commands/.groups/%s\n' "$db" "$1"
+    fi
+}
+
+_pp_save_command() (
+    local label=$1 script=$2 directory temporary
+    _pp_command_name "$label" || return
+    directory=$(_pp_command_directory "$group")
+    command bash -n -c "$script" || return 2
+    umask 077
+    mkdir -p -- "$directory" || return 1
+    temporary=$(mktemp "$directory/.command.XXXXXX") || return 1
+    trap 'rm -f -- "$temporary"' EXIT
+    printf '%s\n' "$script" > "$temporary" &&
+        mv -fT -- "$temporary" "$directory/$label"
+)
+
+_pp_list_commands() (
+    local bookmark directory
+    directory=$(_pp_command_directory "$group")
+    unset GLOBIGNORE GLOBSORT || return 1
+    set +f
+    shopt -u dotglob failglob
+    shopt -s nullglob
+    for bookmark in "$directory"/*; do
+        if [[ -f $bookmark && ! -L $bookmark ]]; then printf '%s\n' "${bookmark##*/}" || return 1; fi
+    done
+)
 
 # Each record is stored as three NUL-terminated fields. Paths and labels can
 # contain whitespace, quotes, and newlines without needing shell evaluation.
@@ -242,13 +285,13 @@ pp() {
         printf 'pp: run install.sh and reload Bash to enable updates\n' >&2
         return 1
     fi
-    local action=${1:-ls} group=default name= new_name= path= db index offset arg path_index=
+    local action=${1:-ls} group=default name= new_name= path= db index offset arg path_index= command_text=
     local all=0 sizes=0 color=0 grouped=0 named=0 explicit_path=0
     local -a args=() records=()
     if (( $# )); then shift; fi
     case $action in
         -h|--help|help) _pp_usage; return 0 ;;
-        add|ls|list|remove|rename) ;;
+        add|ls|list|remove|rename|commands|run) ;;
         *) _pp_usage >&2; return 2 ;;
     esac
 
@@ -257,6 +300,29 @@ pp() {
     else
         db=$_pp_checkout_store
     fi
+
+    if [[ $action == commands || $action == run ]] && [[ ${1-} == -g ]]; then
+        _pp_command_name "${2-}" 'group names' || return
+        group=$2
+        shift 2
+    fi
+    case $action in
+        commands)
+            if (( $# != 0 )); then _pp_usage >&2; return 2; fi
+            _pp_list_commands
+            return ;;
+        run)
+            if (( $# == 0 )); then _pp_usage >&2; return 2; fi
+            _pp_command_name "$1" || return
+            path=$(_pp_command_directory "$group")/$1
+            if [[ ! -f $path || ! -r $path || -L $path ]]; then
+                _pp_error "unknown command bookmark: $1"
+                return 1
+            fi
+            shift
+            command bash -- "$path" "$@"
+            return ;;
+    esac
 
     if [[ $action == remove || $action == rename ]]; then
         if [[ ! ${1-} =~ ^[0-9]{1,9}$ ]] ||
@@ -304,6 +370,12 @@ pp() {
                 fi
                 path_index=$((10#$1))
                 shift ;;
+            -c)
+                if [[ $action != add || -z ${1-} || -n $command_text ]]; then
+                    _pp_usage >&2; return 2
+                fi
+                command_text=$1
+                shift ;;
             -a) all=1 ;;
             -s) sizes=1 ;;
             --color) color=1 ;;
@@ -311,6 +383,14 @@ pp() {
             *) args+=("$arg") ;;
         esac
     done
+    if [[ $command_text ]]; then
+        if [[ ! $name || $path_index ]] || (( all || sizes || color || explicit_path || ${#args[@]} )); then
+            _pp_usage >&2; return 2
+        fi
+        _pp_command_name "$group" 'group names' || return
+        _pp_save_command "$name" "$command_text"
+        return
+    fi
     if [[ $action != add ]]; then
         if (( ${#args[@]} || explicit_path || named || (all && (grouped || sizes || color)) )); then
             _pp_usage >&2; return 2

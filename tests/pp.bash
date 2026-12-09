@@ -61,6 +61,31 @@ pp ls -g unusual > "$view"
 printf -v quoted '%q' "$label"
 grep -Fq -- "$quoted" "$view" || fail 'label did not round-trip'
 
+pp add -N hello -c 'printf "%s\n" "$1" | tr "[:lower:]" "[:upper:]"'
+[[ $(pp commands) == hello ]] || fail 'command bookmark listing'
+[[ $(pp run hello 'two words') == 'TWO WORDS' ]] || fail 'bookmarked command lost its arguments'
+[[ $(bash -c 'source "$1"; pp run hello persisted' bash "$repo/pp.bash") == PERSISTED ]] ||
+    fail 'command bookmark did not persist across shells'
+pp add -N delayed -c 'touch "$1"; exit 17'
+[[ ! -e $sandbox/ran ]] || fail 'saving a command executed it'
+status=0
+pp run delayed "$sandbox/ran" || status=$?
+[[ $status == 17 && -f $sandbox/ran ]] || fail 'running a command lost its side effect or exit status'
+if pp add -N ../escape -c 'true' 2>/dev/null || pp run unknown 2>/dev/null ||
+    pp add -N hello -c 'if' 2>/dev/null; then fail 'accepted an invalid command bookmark'; fi
+[[ $(pp run hello still) == STILL ]] || fail 'invalid replacement overwrote a command'
+pp add -N hello -c 'printf "%s\n" replaced'
+[[ $(pp run hello) == replaced ]] || fail 'saving an existing name did not replace the command'
+pp add -g work -N hello -c 'printf "work %s\n" "$1"'
+pp add -g personal -N hello -c 'printf "%s\n" personal'
+[[ $(pp commands -g work) == hello ]] || fail 'could not list a command group'
+[[ $(pp run -g work hello 'two words') == 'work two words' ]] || fail 'could not run a grouped command'
+[[ $(pp run -g personal hello) == personal ]] || fail 'same name collided across groups'
+[[ $(pp run -g default hello) == replaced ]] || fail 'default group lost an existing command'
+[[ -z $(pp commands -g missing) ]] || fail 'missing group listed commands'
+if pp run -g missing hello 2>/dev/null || pp commands -g ../work 2>/dev/null ||
+    pp add -g ../work -N hello -c 'true' 2>/dev/null; then fail 'accepted an invalid group lookup or name'; fi
+
 mkdir "$sandbox/test checkout"
 cp "$repo/pp.bash" "$sandbox/test checkout/pp.bash"
 (

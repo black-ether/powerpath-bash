@@ -55,13 +55,13 @@ verify_index() {
         grep -Fxq -- "$line" "$root/list" || fail "wrong displayed number for $name"
     done
 }
-adaptive_columns() {
+fixed_columns() {
     local -a cells=('1  alpha' '2  b/' '3  c')
-    equal "$(_asd_print_columns 23 "${cells[@]}")" '  1  alpha  2  b/  3  c'
-    equal "$(_asd_print_columns 23 $'1  \e[32malpha\e[0m' $'2  \e[1;32mb\e[0m\e[90m/\e[0m' '3  c')" \
-        $'  1  \e[32malpha\e[0m  2  \e[1;32mb\e[0m\e[90m/\e[0m  3  c'
-    equal "$(_asd_print_columns 16 "${cells[@]}")" $'  1  alpha  3  c\n  2  b/'
-    if _asd_print_columns 15 "${cells[@]}"; then fail 'columns exceeded the available width'; fi
+    equal "$(_asd_print_columns 3 10 "${cells[@]}")" '1  alpha  2  b/     3  c'
+    equal "$(_asd_print_columns 3 10 $'\e[36m1\e[0m  \e[32malpha\e[0m' $'2  \e[1;32mb\e[0m\e[90m/\e[0m' '3  c')" \
+        $'\e[36m1\e[0m  \e[32malpha\e[0m  2  \e[1;32mb\e[0m\e[90m/\e[0m     3  c'
+    equal "$(_asd_print_columns 2 10 "${cells[@]}")" $'1  alpha  3  c\n2  b/'
+    if _asd_print_columns 2 7 "${cells[@]}"; then fail 'columns exceeded the available width'; fi
 }
 modified_default() {
     touch a-old z-new
@@ -217,7 +217,7 @@ invalid_flags_do_not_move() {
     equal "$PWD" "$before"
 }
 
-run 'column count adapts to width and indices read downward' adaptive_columns
+run 'fixed column slots align ANSI text and indices read downward' fixed_columns
 run 'default is last modified newest first, including subsecond differences' modified_default
 run 'access and extension sorting preserve displayed indices' access_and_type
 run 'hidden entries and saved file/directory filters work across sessions' filters_and_hidden

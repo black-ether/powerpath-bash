@@ -214,6 +214,27 @@ Bookmarks are stored in `bookmarks` beside `pp.bash` by default. If
 `$XDG_DATA_HOME` is an absolute path, `pp` uses
 `$XDG_DATA_HOME/powerpath-bash/bookmarks` instead.
 
+### Command bookmarks
+
+```bash
+pp add -N git-status -c 'git status --short'
+pp add -N greet -c 'printf "Hello, %s\n" "$1"'
+pp commands
+pp run git-status
+pp run greet "Bash user"
+pp add -g work -N git-status -c 'git status --short --branch'
+pp commands -g work
+pp run -g work git-status
+```
+
+Quote the Bash code so the current shell passes it through as written.
+`pp run` runs the saved code in a child Bash process, starting in your
+current directory. Extra arguments are available as `$1`, `$2`, and so on.
+`pp` returns the command's exit status. Saving the same name replaces
+its code within that group. Commands saved without `-g` use the default
+group. Command bookmarks live in `bookmarks.commands` beside the path
+bookmark store, with named groups under `bookmarks.commands/.groups/`.
+
 ## Numbered directory navigation
 
 ```bash
@@ -224,8 +245,9 @@ asd -          # go back using asd's recent history
 asd "$HOME"    # navigate directly to a directory
 ```
 
-In a terminal, `asd` fits the numbered entries into columns and fills each
-column from top to bottom, like `ls`. Piped or redirected output uses one
+In a terminal, `asd` uses up to four equal-width columns, fills each column
+from top to bottom, and shows a file and folder count below the listing.
+Long names are shortened to fit. Piped or redirected output uses one
 entry per line. The default order is **last modified, newest first**. Each
 successful listing replaces the numbered list. An indexed folder changes the current directory
 and shows a fresh list; an indexed file opens with the default application and

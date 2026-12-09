@@ -198,59 +198,40 @@ _asd_open_file() {
     esac
 }
 
+_asd_visual_width() {
+    local value=$1 measured=${#1}
+    if [[ $value == *[!$'\x20'-$'\x7e']* ]]; then
+        measured=$(printf '%s\n' "$value" | command wc -L 2>/dev/null) || measured=${#value}
+    fi
+    printf -v "$2" '%d' "$measured"
+}
+
 _asd_print_columns() {
-    local width=$1
-    shift
-    local count=$# cell measured columns rows column row i end widest used
-    local -a cells=("$@") lengths=() widths=()
-
+    local columns=$1 slot=$2
+    shift 2
+    local count=$# rows row i cell visible cells_wide
+    local -a cells=("$@") lengths=()
+    if (( count == 0 )); then return 0; fi
+    rows=$(((count + columns - 1) / columns))
     for cell in "$@"; do
-        cell=${cell//$'\e[32m'/}
-        cell=${cell//$'\e[1;32m'/}
-        cell=${cell//$'\e[90m'/}
-        cell=${cell//$'\e[0m'/}
-        measured=${#cell}
-        if [[ $cell == *[!$'\x20'-$'\x7e']* ]]; then
-            # Wide and combining characters can occupy a different number of cells.
-            measured=$(printf '%s\n' "$cell" | command wc -L 2>/dev/null) || measured=${#cell}
-        fi
-        lengths+=("$measured")
+        visible=${cell//$'\e[32m'/}
+        visible=${visible//$'\e[1;32m'/}
+        visible=${visible//$'\e[36m'/}
+        visible=${visible//$'\e[90m'/}
+        visible=${visible//$'\e[0m'/}
+        _asd_visual_width "$visible" cells_wide
+        if (( columns > 1 && cells_wide > slot )); then return 1; fi
+        lengths+=("$cells_wide")
     done
-
-    # Each column needs at least the index, its separator, and two spaces for the indent or gap.
-    columns=$((width/5))
-    if (( columns > count )); then columns=$count; fi
-    for ((; columns>=2; columns--)); do
-        rows=$(((count+columns-1)/columns))
-        if (( rows >= count )); then break; fi
-        widths=()
-        used=0
-        for ((i=0; i<count; i=end)); do
-            end=$((i+rows))
-            if (( end > count )); then end=$count; fi
-            widest=0
-            for ((column=i; column<end; column++)); do
-                if (( lengths[column] > widest )); then widest=${lengths[column]}; fi
-            done
-            used=$((used+widest+2))
-            if (( used > width )); then break; fi
-            widths+=("$widest")
+    for ((row=0; row<rows; row++)); do
+        for ((i=row; i<count; i+=rows)); do
+            printf '%s' "${cells[i]}"
+            if (( i + rows < count )); then
+                printf '%*s' "$((slot - lengths[i]))" ''
+            fi
         done
-        if (( used > width )); then continue; fi
-
-        for ((row=0; row<rows; row++)); do
-            printf '  '
-            for ((i=row, column=0; i<count; i+=rows, column++)); do
-                printf '%s' "${cells[i]}"
-                if (( i+rows < count )); then
-                    printf '%*s' "$((widths[column]-lengths[i]+2))" ''
-                fi
-            done
-            printf '\n'
-        done
-        return 0
+        printf '\n'
     done
-    return 1
 }
 
 asd() {
@@ -262,6 +243,7 @@ asd() {
     local target=. destination index previous=$PWD action=move have_target=0 literal=0
     local entry suffix base end i history_count size= key value config= cell width=
     local bytes lines metrics_label metrics_module file_color= folder_color= gray= reset= entry_color
+    local terminal=0 columns=1 slot=0 index_width index_color= display_name name_limit name_width folder_count=0
     local show_hidden=0 show_size=0 show_lines=0 sort_mode=dmd files=1 dirs=1 files_option= dirs_option=
     local CDPATH=
     local -a entries=() records=() cells=() measurements=()
@@ -382,20 +364,35 @@ asd() {
         _powerpath_measure measurements "$show_size" "$show_lines" "${_asd_paths[@]:1}"
     fi
 
-    if [[ -t 1 && ${TERM-} != dumb && -z ${NO_COLOR-} ]]; then
-        file_color=$'\e[32m'
-        folder_color=$'\e[1;32m'
-        gray=$'\e[90m'
-        reset=$'\e[0m'
-    fi
-    printf '%s%q%s\n' "$folder_color" "$PWD" "$reset"
-    if (( ${#entries[@]} == 0 )); then printf '  (empty)\n'; fi
-    if [[ -t 1 ]] && (( ${#entries[@]} > 1 )); then
+    if [[ -t 1 && ${TERM-} != dumb ]]; then
+        terminal=1
+        if [[ -z ${NO_COLOR-} ]]; then
+            file_color=$'\e[32m'
+            folder_color=$'\e[1;32m'
+            index_color=$'\e[36m'
+            gray=$'\e[90m'
+            reset=$'\e[0m'
+        fi
         width=${COLUMNS-}
         if [[ ! $width =~ ^[1-9][0-9]{0,8}$ ]]; then
             width=$(command tput cols 2>/dev/null) || width=
         fi
+        if [[ $width =~ ^[1-9][0-9]{0,8}$ ]]; then
+            if (( width > 120 )); then width=120; fi
+            columns=$((width / 10))
+            if (( columns > 4 )); then columns=4; fi
+            if (( columns < 1 )); then columns=1; fi
+            slot=$((width / columns))
+        fi
     fi
+    i=${#entries[@]}
+    index_width=${#i}
+    if (( terminal )) && [[ $PWD != *[[:cntrl:]]* ]]; then
+        printf '%s%s%s\n\n' "$gray" "$PWD" "$reset"
+    else
+        printf '%s%q%s\n' "$gray" "$PWD" "$reset"
+    fi
+    if (( ${#entries[@]} == 0 )); then printf '  (empty)\n'; fi
     i=0
     for entry in "${entries[@]}"; do
         i=$((i + 1))
@@ -404,6 +401,7 @@ asd() {
         if [[ -d ${_asd_paths[i]} ]]; then
             suffix=/
             entry_color=$folder_color
+            folder_count=$((folder_count + 1))
         fi
         metrics_label=
         if (( show_size )); then
@@ -415,14 +413,36 @@ asd() {
             lines=${measurements[i-1]#*$'\t'}
             if [[ $lines == '?' ]]; then metrics_label+=' L?'; else metrics_label+=" L$lines"; fi
         fi
-        printf -v cell '%d  %s%q%s' "$i" "$entry_color" "$entry" "$reset"
+        if (( terminal )); then
+            display_name=$entry
+            if [[ $entry == *[[:cntrl:]]* ]]; then printf -v display_name '%q' "$entry"; fi
+            name_limit=$((slot - index_width - 2 - ${#suffix} - ${#metrics_label}))
+            if (( name_limit >= 3 )); then
+                _asd_visual_width "$display_name" name_width
+                if (( name_width > name_limit )); then
+                    display_name=${display_name:0:name_limit-2}
+                    _asd_visual_width "$display_name" name_width
+                    while (( name_width > name_limit - 2 )); do
+                        display_name=${display_name:0:-1}
+                        _asd_visual_width "$display_name" name_width
+                    done
+                    display_name+=..
+                fi
+            fi
+            printf -v cell '%s%-*d%s %s%s%s' "$index_color" "$index_width" "$i" "$reset" "$entry_color" "$display_name" "$reset"
+        else
+            printf -v cell '%d  %s%q%s' "$i" "$entry_color" "$entry" "$reset"
+        fi
         if [[ $suffix || $metrics_label ]]; then
             cell+="$gray$suffix$metrics_label$reset"
         fi
         cells+=("$cell")
     done
-    if [[ ! $width =~ ^[1-9][0-9]{0,8}$ ]] || ! _asd_print_columns "$width" "${cells[@]}"; then
+    if (( ! terminal )) || ! _asd_print_columns "$columns" "$slot" "${cells[@]}"; then
         if (( ${#cells[@]} )); then printf '  %s\n' "${cells[@]}"; fi
+    fi
+    if (( terminal )); then
+        printf '\n%s%d Files, %d Folders%s\n' "$gray" "$((${#entries[@]} - folder_count))" "$folder_count" "$reset"
     fi
     if (( show_size )); then
         if [[ $size == '?' ]]; then printf '  Folder size: %sunavailable%s\n' "$gray" "$reset"
