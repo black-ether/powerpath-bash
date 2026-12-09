@@ -6,6 +6,7 @@ source "$repo/dsa.bash"
 source "$repo/asd.bash"
 source "$repo/pp.bash"
 sandbox=$(mktemp -d)
+sandbox=$(cd "$sandbox" && pwd -P)  # canonical form (Git Bash /tmp vs /c/...)
 trap 'rm -rf -- "$sandbox"' EXIT
 tree=$sandbox/tree
 export XDG_DATA_HOME=$sandbox/data XDG_CONFIG_HOME=$sandbox/config
