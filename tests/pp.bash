@@ -375,3 +375,67 @@ mkdir -p "$sandbox/diag/.pp/tasks"
         fail "control characters not stripped from log_tail: $report"
 )
 printf 'ok - project task bounded failure diagnostics\n'
+
+# JSON validity, terminal-default streaming, and interrupted execution.
+# These need python3 for a pty and a JSON parser; skip where unavailable.
+if command -v python3 >/dev/null 2>&1; then
+    mkdir -p "$sandbox/pty/.pp/tasks"
+    printf '%s\n' '# desc: Talk' 'printf "live-line\n"; sleep 2; printf "done-line\n"' \
+        > "$sandbox/pty/.pp/tasks/talk.bash"
+    printf '%s\n' 'printf "ready\n"; sleep 30; printf "after\n"' \
+        > "$sandbox/pty/.pp/tasks/slow.bash"
+    printf '%s\n' 'touch checker-ran' > "$sandbox/pty/.pp/tasks/slow.check.bash"
+    printf '%s\n' 'printf "boom\n"; exit 3' > "$sandbox/pty/.pp/tasks/boom.bash"
+    REPO=$repo SANDBOX=$sandbox python3 - <<'PYEOF' || fail 'pty/interrupt/json checks'
+import json, os, pty, select, signal, subprocess, sys, time
+
+repo, sandbox = os.environ["REPO"], os.environ["SANDBOX"]
+proj = os.path.join(sandbox, "pty")
+
+def run(args, **kw):
+    cmd = f'source "{repo}/pp.bash"; cd "{proj}"; pp task {args}'
+    return subprocess.run(["bash", "-c", cmd], capture_output=True,
+                          text=True, timeout=20, **kw)
+
+discovery = json.loads(run("--json").stdout)
+assert discovery["schema"] == 1
+assert {t["name"] for t in discovery["tasks"]} == {"talk", "slow", "boom"}
+receipt = json.loads(run("--json boom").stdout)
+assert receipt["exit_code"] == 3 and receipt["log_tail"] == "boom"
+assert receipt["log_error"] is None
+
+# Default presentation on a terminal streams live, before the task ends.
+master, slave = pty.openpty()
+cmd = f'source "{repo}/pp.bash"; cd "{proj}"; pp task talk'
+proc = subprocess.Popen(["bash", "-c", cmd], stdout=slave, stderr=slave,
+                        stdin=subprocess.DEVNULL, close_fds=True)
+os.close(slave)
+seen, deadline = b"", time.time() + 1.5
+while time.time() < deadline and b"live-line" not in seen:
+    ready, _, _ = select.select([master], [], [], 0.1)
+    if ready:
+        seen += os.read(master, 4096)
+assert b"live-line" in seen and proc.poll() is None, "output not live on a tty"
+proc.wait(timeout=10)
+os.close(master)
+
+# SIGINT to the process group: summary survives, check does not run, 130.
+cmd = f'source "{repo}/pp.bash"; cd "{proj}"; pp task --stream slow; echo PP_EXIT=$?'
+proc = subprocess.Popen(["bash", "-c", cmd], stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT, text=True,
+                        start_new_session=True)
+time.sleep(1.0)
+os.killpg(proc.pid, signal.SIGINT)
+out, _ = proc.communicate(timeout=10)
+assert "ready" in out and "slow exited 130" in out, out
+assert "PP_EXIT=130" in out and "after" not in out, out
+assert "Log error" not in out, out
+assert not os.path.exists(os.path.join(proj, "checker-ran"))
+logs = [f for f in os.listdir(os.path.join(proj, ".pp/runs"))
+        if f.startswith("slow.")]
+assert logs, "interrupted run left no log"
+PYEOF
+    printf 'ok - project task json validity, tty streaming, interruption\n'
+else
+    printf 'ok - project task json/pty checks skipped (no python3)\n'
+fi

@@ -355,7 +355,9 @@ _pp_task_exec() {
         fi
         statuses=("${PIPESTATUS[@]}")
         run_status=${statuses[0]}
-        if (( statuses[1] != 0 )); then
+        # tee terminated by the same interrupt signal as the task is the
+        # expected Ctrl-C path, not a logging failure.
+        if (( statuses[1] != 0 && statuses[1] != interrupted )); then
             log_error="output logging failed (tee exited ${statuses[1]}); log may be incomplete"
         fi
     elif (( json )); then
