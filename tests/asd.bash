@@ -145,12 +145,12 @@ wsl_open_fallback() {
     local stub=$root/wsl-stubs
     mkdir -p "$stub"
     printf '%s\n' '#!/usr/bin/env bash' 'printf "C:\\fake\\%s\n" "${@: -1}"' > "$stub/wslpath"
-    printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$POWERPATH_ASD_OPEN_PATH" > "$WSL_OPEN_RECORD"' > "$stub/powershell.exe"
+    printf '%s\n' '#!/usr/bin/env bash' 'printf "%s %s\n" "$WSLENV" "$POWERPATH_ASD_OPEN_PATH" > "$WSL_OPEN_RECORD"' > "$stub/powershell.exe"
     chmod +x "$stub/wslpath" "$stub/powershell.exe"
     export WSL_OPEN_RECORD=$root/wsl-opened
     PATH=$stub:$PATH WSL_DISTRO_NAME=Ubuntu _asd_open_file "$root/note.md" ||
         fail 'WSL open fallback failed'
-    grep -Fq 'C:' "$WSL_OPEN_RECORD" ||
+    grep -Fq 'POWERPATH_ASD_OPEN_PATH' "$WSL_OPEN_RECORD" && grep -Fq 'C:' "$WSL_OPEN_RECORD" ||
         fail "WSL open did not pass a Windows path: $(cat "$WSL_OPEN_RECORD")"
 }
 run 'WSL default-app open falls back to powershell.exe Invoke-Item' wsl_open_fallback

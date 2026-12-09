@@ -199,6 +199,9 @@ _asd_open_file() {
                     command wslview "$file"
                 elif command -v wslpath >/dev/null && command -v powershell.exe >/dev/null; then
                     win=$(command wslpath -aw "$file") || return 1
+                    # WSL only forwards environment variables named in
+                    # WSLENV to Windows processes.
+                    WSLENV="POWERPATH_ASD_OPEN_PATH${WSLENV:+:$WSLENV}" \
                     POWERPATH_ASD_OPEN_PATH=$win command powershell.exe -NoProfile -NonInteractive -Command \
                         'try { Invoke-Item -LiteralPath $env:POWERPATH_ASD_OPEN_PATH -ErrorAction Stop } catch { Write-Error $_; exit 1 }'
                 elif command -v explorer.exe >/dev/null; then
