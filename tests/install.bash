@@ -36,7 +36,11 @@ both_load() {
 installs_in_blank_home() {
     bash "$installer" | grep -q 'Open a new Bash window'
     both_load
-    [[ $(fresh_bash -lic 'asd "'"$sandbox"'" >/dev/null && pwd -P') == "$sandbox" ]] ||
+    # Compare canonical forms: on Git Bash, $sandbox (/tmp/...) and
+    # pwd -P (/c/Users/.../Temp/...) name the same directory differently.
+    local canonical_sandbox
+    canonical_sandbox=$(cd "$sandbox" && pwd -P)
+    [[ $(fresh_bash -lic 'asd "'"$sandbox"'" >/dev/null && pwd -P') == "$canonical_sandbox" ]] ||
         fail 'cannot navigate in a fresh login shell'
 }
 keeps_existing_rc() {

@@ -51,7 +51,8 @@ if pp remove 1 2>/dev/null; then fail 'removed a bookmark changed in another she
 pp ls > "$view"
 _asd_open_file() { opened=$1; }
 asd 2
-[[ $opened == "$sandbox/current/notes.txt" ]] || fail 'did not open the bookmarked file'
+[[ $opened == "$sandbox/current/notes.txt" ]] ||
+    fail "did not open the bookmarked file: opened=[$opened] index2=[${_asd_paths[2]-}] sandbox=[$sandbox]"
 pp remove 2
 if asd 2 > /dev/null 2>&1; then fail 'asd accepted a removed bookmark'; fi
 
