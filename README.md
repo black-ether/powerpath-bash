@@ -6,11 +6,36 @@ bookmarks. All three can share a numbered listing in the current Bash session.
 
 ## Install
 
-From this checkout, in Bash:
+Once release assets are published, run this in Bash to install into your
+user account without cloning the repository:
 
 ```bash
+curl -fsSL https://github.com/black-ether/powerpath-bash/releases/latest/download/bootstrap.sh | bash
+```
+
+This uses `curl`, `tar`, GNU coreutils, and Bash 4.4 or newer. Files live
+under `${XDG_DATA_HOME:-$HOME/.local/share}/powerpath-bash/install`.
+
+### Install from source
+
+Clone the public repository and run the installer in the Bash environment
+where you want to use PowerPath:
+
+```bash
+git clone https://github.com/black-ether/powerpath-bash.git
+cd powerpath-bash
 bash ./install.sh
 ```
+
+If you already have the checkout open in PowerShell, you can install into
+the Debian WSL environment from the repository directory:
+
+```powershell
+wsl -d Debian -- bash ./install.sh
+```
+
+Use Git Bash for a Windows Bash installation. WSL and Git Bash have separate
+startup files, so run the installer in each environment where you want it.
 
 Open a new Bash window and run `pp`, `asd`, or `dsa`. The installer adds a marked hook to
 `~/.bashrc` and the first readable Bash login file (`~/.bash_profile`,
@@ -25,13 +50,14 @@ creates `~/.bash_profile`. No admin access is needed.
 - Rerunning installation doesn't duplicate hooks. If you move the checkout,
   rerun the installer from its new location. You can also rerun it if you
   change which profile Bash reads. Symlinked startup files are not edited.
-- To try the commands in the current window, run `source ./asd.bash`,
-  `source ./pp.bash`, or `source ./dsa.bash`.
+- After installing, run `source ~/.bashrc` in an open Bash window to load
+  the commands and update support.
 
 Requires Bash 4.4 or newer and GNU coreutils. The Rust metrics helper is optional.
 
-Terminal listings use green file names and bold green directory names.
-Set `NO_COLOR=1` to disable colors.
+`asd` and `dsa` use green file names and bold green directory names in the
+terminal. `pp ls` uses bold bookmark names and gray paths. Set `NO_COLOR=1`
+to disable colors.
 
 ## Command help
 
@@ -40,6 +66,27 @@ asd --help   # navigation, saved filters, sort modes, and metrics
 dsa --help   # tree depth, sort keys, exclusions, and JSON
 pp --help    # bookmarks, groups, and index-based actions
 ```
+
+## Update individual commands
+
+Install from the checkout while the first release is pending. Once the
+component archives are published, an installation with update support can
+download and reload each command independently.
+
+```bash
+asd --update
+dsa --update
+pp --update
+```
+
+Updates require `curl`, `tar`, and `sha256sum`. They use three separate
+archives from the latest GitHub release. Bookmarks and saved filters stay
+in their existing locations. The `asd` and `dsa` archives include private
+copies of the Bash metrics helper, with the GNU tools fallback available.
+
+Maintainers can publish the archives by pushing a version tag such as
+`v0.3.0`. The release workflow runs the tests and attaches the three
+archives and their checksums.
 
 ## Shared numbered listings
 
@@ -158,7 +205,10 @@ explicitly, or `pp add -p path` to require a path. Adding the same path to
 the same group with a custom name updates its label.
 
 `pp ls --color` uses alternating row colors like PowerShell's color mode 2.
-Piped and redirected output stays plain text.
+`pp ls` aligns the index, name, and path, with a Size column when you use
+`-s`. In the terminal, names are bold and paths are gray. Paths under your
+home directory use `~`, and narrow terminals shorten long paths in the middle.
+Piped and redirected output shows the untruncated table in plain text.
 
 Bookmarks are stored in `bookmarks` beside `pp.bash` by default. If
 `$XDG_DATA_HOME` is an absolute path, `pp` uses

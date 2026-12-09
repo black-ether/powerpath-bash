@@ -92,8 +92,8 @@ removes_only_our_hook() {
 moves_checkout() {
     local first=$sandbox/"O'Brien path" second=$sandbox/"new checkout"
     mkdir "$first" "$second"
-    cp "$repo"/{install.sh,asd.bash,pp.bash,dsa.bash,metrics.bash} "$first/"
-    cp "$repo"/{install.sh,asd.bash,pp.bash,dsa.bash,metrics.bash} "$second/"
+    cp "$repo"/{install.sh,asd.bash,pp.bash,dsa.bash,metrics.bash,updates.bash} "$first/"
+    cp "$repo"/{install.sh,asd.bash,pp.bash,dsa.bash,metrics.bash,updates.bash} "$second/"
     (cd "$first" && bash ./install.sh >/dev/null)
     both_load
     mv "$first/asd.bash" "$sandbox/old-asd.bash"

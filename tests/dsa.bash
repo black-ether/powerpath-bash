@@ -45,7 +45,7 @@ pp add -g tree -i 4 -N 'nested bookmark'
 asd 4 > /dev/null
 [[ $PWD == "$tree/b/leaf" ]]
 pp ls -g tree > "$sandbox/actual"
-grep -Fq 'nested\ bookmark' "$sandbox/actual"
+grep -Fq 'nested bookmark' "$sandbox/actual"
 asd 1 > /dev/null
 [[ $PWD == "$tree/a" ]]
 

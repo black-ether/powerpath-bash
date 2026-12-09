@@ -35,6 +35,7 @@ Listing options
   -s             Show entry sizes and the current folder's apparent size.
   --lines        Show file newline counts as L<number>, like wc -l.
   -h, --help     Show this help.
+  --update       Update and reload asd from the latest release.
 
 Sort modes
   n / nd         Name ascending / descending
@@ -253,6 +254,11 @@ _asd_print_columns() {
 }
 
 asd() {
+    if [[ ${1-} == --update && $# == 1 ]]; then
+        if declare -F _powerpath_update >/dev/null; then _powerpath_update asd; return; fi
+        printf 'asd: run install.sh and reload Bash to enable updates\n' >&2
+        return 1
+    fi
     local target=. destination index previous=$PWD action=move have_target=0 literal=0
     local entry suffix base end i history_count size= key value config= cell width=
     local bytes lines metrics_label metrics_module file_color= folder_color= gray= reset= entry_color

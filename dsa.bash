@@ -25,6 +25,7 @@ Listing options
   -s             Show file sizes and recursive folder sizes.
   --lines        Show file newline counts as L<number>, like wc -l.
   -h, --help     Show this help.
+  --update       Update and reload dsa from the latest release.
   --             Treat subsequent arguments as literal paths.
 
 Sorting
@@ -389,6 +390,11 @@ _dsa_list() (
 
 # Keep traversal in a subshell and publish paths only after a complete listing.
 dsa() {
+    if [[ ${1-} == --update && $# == 1 ]]; then
+        if declare -F _powerpath_update >/dev/null; then _powerpath_update dsa; return; fi
+        printf 'dsa: run install.sh and reload Bash to enable updates\n' >&2
+        return 1
+    fi
     local status
     local -a records=()
     {

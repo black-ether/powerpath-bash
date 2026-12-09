@@ -20,9 +20,16 @@ pp add -g work "$sandbox/work space" 'work area'
 pp add -g work -p "$sandbox/work space/child"
 if pp add -p missing 2>/dev/null; then fail 'accepted a nonexistent explicit path'; fi
 [[ $(pp ls -a) == $'default\nwork' ]] || fail 'group catalog'
+[[ $(pp ls -g empty) == $'Bookmarks · empty\n\n  (empty)' ]] || fail 'empty group display'
 pp ls -s > "$view"
 grep -Fq '1  project' "$view" || fail 'current directory label'
 grep -Fq '4 bytes' "$view" || fail 'file size'
+grep -Eq '^  #  Name +Path +Size$' "$view" || fail 'missing aligned size header'
+HOME=$sandbox pp ls -g work > "$view"
+grep -Fq '~/work space/' "$view" || fail 'home path or directory suffix'
+[[ ${_asd_paths[1]} == "$sandbox/work space" ]] || fail 'display path leaked into the shared index'
+_pp_shorten '/some/long/folder/notes.md' 16 rendered
+[[ $rendered == *'…'*notes.md ]] || fail 'shortened path lost the filename'
 
 pp ls -g work > "$view"
 asd 1 > /dev/null

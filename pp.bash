@@ -8,7 +8,7 @@ _pp_default_store() (
     esac
     printf '%s/bookmarks' "${PWD%/}"
 )
-_pp_checkout_store=$(_pp_default_store)
+_pp_checkout_store=${_powerpath_pp_store:-$(_pp_default_store)}
 
 _pp_usage() {
     printf '%s\n' \
@@ -17,6 +17,7 @@ _pp_usage() {
         '       pp add [-g GROUP] -i INDEX [-N NAME]' \
         '       pp ls [-g GROUP] [-s] [--color] | pp ls -a' \
         '       pp remove INDEX | pp rename INDEX NEW_NAME' \
+        '       pp --update    Update and reload pp from the latest release.' \
         'Use asd INDEX to open a bookmark from the latest pp ls.'
 }
 
@@ -79,9 +80,45 @@ _pp_write() (
     mv -f -- "$temp" "$db"
 )
 
+_pp_width() {
+    local value=$1 measured=${#1}
+    if [[ $value == *[!$'\x20'-$'\x7e']* ]]; then
+        measured=$(printf '%s\n' "$value" | command wc -L) || measured=${#value}
+    fi
+    printf -v "$2" '%d' "$measured"
+}
+
+_pp_shorten() {
+    local value=$1 limit=$2 left right shown columns tail keep ending
+    keep=$((limit - 1))
+    if (( keep >= ${#value} )); then keep=$((${#value} - 1)); fi
+    tail=$((keep * 2 / 3))
+    if [[ $value == */* ]]; then
+        ending=${value%/}
+        ending=${ending##*/}
+        if [[ $value == */ ]]; then ending+=/; fi
+        if (( ${#ending} > tail && ${#ending} <= keep )); then tail=${#ending}; fi
+    fi
+    left=${value:0:keep-tail}
+    right=${value:${#value}-tail}
+    while :; do
+        shown=$left…$right
+        _pp_width "$shown" columns
+        if (( columns <= limit )); then break; fi
+        if [[ $left ]]; then left=${left:0:-1}; else right=${right:1}; fi
+    done
+    printf -v "$3" '%s' "$shown"
+}
+
 _pp_list() {
-    local i index bytes listed_group row_color= reset= file_color= folder_color= entry_color= entry_reset=
-    local -a groups=(default) listing=() paths=('')
+    local i index bytes listed_group label shown_path size directory
+    local row_color= reset= name_color= gray= name_reset= terminal_width=
+    local label_columns path_columns size_columns name_width=4 path_width=4 size_width=4 index_width
+    local name_limit path_limit available
+    local home=${HOME-}
+    home=${home%/}
+    local -a groups=(default) listing=() paths=('') labels=() shown_paths=() shown_sizes=()
+    local -a label_widths=() path_widths=()
     _pp_read || { _pp_error "could not read bookmark store $db"; return 1; }
     if (( all )); then
         for ((i=0; i<${#records[@]}; i+=3)); do
@@ -94,43 +131,105 @@ _pp_list() {
         return
     fi
 
-    if [[ -t 1 && ${TERM-} != dumb && -z ${NO_COLOR-} ]]; then
-        if (( color )); then
+    if [[ -t 1 && ${TERM-} != dumb ]]; then
+        terminal_width=${COLUMNS-}
+        if [[ ! $terminal_width =~ ^[1-9][0-9]{0,4}$ ]]; then
+            terminal_width=$(command tput cols 2>/dev/null) || terminal_width=
+        fi
+        if [[ -z ${NO_COLOR-} ]]; then
             reset=$'\e[0m'
-        else
-            file_color=$'\e[32m'
-            folder_color=$'\e[1;32m'
-            entry_reset=$'\e[0m'
+            gray=$'\e[90m'
+            name_color=$'\e[1;32m'
+            name_reset=$reset
+            if (( color )); then
+                name_color=$'\e[1m'
+                name_reset=$'\e[22m'
+            fi
         fi
     fi
-    printf 'Bookmarks (%q)\n' "$group" || return 1
+    if [[ $group == *[[:cntrl:]]* ]]; then printf -v label '%q' "$group"; else label=$group; fi
+    printf 'Bookmarks · %s\n\n' "$label" || return 1
     for ((i=0; i<${#records[@]}; i+=3)); do
         [[ ${records[i]} == "$group" ]] || continue
         listing+=("${records[@]:i:3}")
         path=${records[i+2]}
         paths+=("$path")
-        index=$((${#paths[@]}-1))
-        if [[ -n $reset ]]; then
-            if (( index % 2 )); then row_color=$'\e[30;46;7m'
-            else row_color=$'\e[30;106m'
-            fi
+        label=${records[i+1]}
+        shown_path=$path
+        if [[ $home == /* && ( $path == "$home" || $path == "$home/"* ) ]]; then
+            shown_path="~${path#"$home"}"
         fi
-        entry_color=$file_color
-        if [[ -d $path ]]; then entry_color=$folder_color; fi
-        printf '%s  %d  %s%q%s  %s%q%s' "$row_color" "$index" "$entry_color" "${records[i+1]}" "$entry_reset" "$entry_color" "$path" "$entry_reset" || return 1
+        directory=0
+        if [[ -d $path ]]; then
+            directory=1
+            if [[ $shown_path != */ ]]; then shown_path+=/; fi
+        fi
+        if [[ $label == *[[:cntrl:]]* ]]; then printf -v label '%q' "$label"; fi
+        if [[ $shown_path == *[[:cntrl:]]* ]]; then printf -v shown_path '%q' "$shown_path"; fi
+        _pp_width "$label" label_columns
+        _pp_width "$shown_path" path_columns
+        labels+=("$label")
+        shown_paths+=("$shown_path")
+        label_widths+=("$label_columns")
+        path_widths+=("$path_columns")
+        if (( label_columns > name_width )); then name_width=$label_columns; fi
+        if (( path_columns > path_width )); then path_width=$path_columns; fi
         if (( sizes )); then
-            if [[ -d $path ]]; then
+            if (( directory )); then
                 bytes=$(command du -sb -H -- "$path" 2>/dev/null) && bytes=${bytes%%$'\t'*} || bytes=
             else
                 bytes=$(command stat -L -c %s -- "$path" 2>/dev/null) || bytes=
             fi
-            if [[ -n $bytes ]]; then printf '  %s bytes' "$bytes" || return 1
-            else printf '  (size unavailable)' || return 1
+            if [[ $bytes ]]; then size="$bytes bytes"; else size=N/A; fi
+            shown_sizes+=("$size")
+            size_columns=${#size}
+            if (( size_columns > size_width )); then size_width=$size_columns; fi
+        fi
+    done
+    if (( ${#listing[@]} == 0 )); then
+        printf '  (empty)\n' || return 1
+    else
+        index=$((${#paths[@]} - 1))
+        index_width=${#index}
+        if [[ $terminal_width =~ ^[1-9][0-9]{0,4}$ ]]; then
+            available=$((terminal_width - index_width - 6))
+            if (( sizes )); then available=$((available - size_width - 2)); fi
+            if (( available >= 12 && name_width + path_width > available )); then
+                name_limit=$((available / 2))
+                if (( name_width > name_limit )); then name_width=$name_limit; fi
+                path_limit=$((available - name_width))
+                if (( path_width > path_limit )); then path_width=$path_limit; fi
             fi
         fi
-        printf '%s\n' "$reset" || return 1
-    done
-    if (( ${#listing[@]} == 0 )); then printf '  (empty)\n' || return 1; fi
+        printf '  %*s  %-*s  %s' "$index_width" '#' "$name_width" Name Path || return 1
+        if (( sizes )); then printf '%*s  %*s' "$((path_width - 4))" '' "$size_width" Size || return 1; fi
+        printf '\n' || return 1
+
+        for i in "${!labels[@]}"; do
+            index=$((i + 1))
+            label=${labels[i]}
+            shown_path=${shown_paths[i]}
+            label_columns=${label_widths[i]}
+            path_columns=${path_widths[i]}
+            if (( label_columns > name_width )); then
+                _pp_shorten "$label" "$name_width" label
+                _pp_width "$label" label_columns
+            fi
+            if (( path_columns > path_width )); then
+                _pp_shorten "$shown_path" "$path_width" shown_path
+                _pp_width "$shown_path" path_columns
+            fi
+            if (( color )) && [[ $reset ]]; then
+                if (( index % 2 )); then row_color=$'\e[36;40m'; else row_color=$'\e[30;106m'; fi
+            fi
+            printf '%s  %s%*d  %s%s%s%*s  %s%s' "$row_color" "$gray" "$index_width" "$index" \
+                "$name_color" "$label" "$name_reset" "$((name_width - label_columns))" '' "$gray" "$shown_path" || return 1
+            if (( sizes )); then
+                printf '%*s  %*s' "$((path_width - path_columns))" '' "$size_width" "${shown_sizes[i]}" || return 1
+            fi
+            printf '%s\n' "$reset" || return 1
+        done
+    fi
     _pp_listing=("${listing[@]}")
     _pp_list_db=$db
     _asd_paths=("${paths[@]}")
@@ -138,6 +237,11 @@ _pp_list() {
 }
 
 pp() {
+    if [[ ${1-} == --update && $# == 1 ]]; then
+        if declare -F _powerpath_update >/dev/null; then _powerpath_update pp; return; fi
+        printf 'pp: run install.sh and reload Bash to enable updates\n' >&2
+        return 1
+    fi
     local action=${1:-ls} group=default name= new_name= path= db index offset arg path_index=
     local all=0 sizes=0 color=0 grouped=0 named=0 explicit_path=0
     local -a args=() records=()

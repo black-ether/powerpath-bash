@@ -59,12 +59,13 @@ else
     esac
     repo=$(CDPATH=; builtin cd -P -- "$script_dir" && printf '%s.' "$PWD") ||
         die 'could not locate the checkout.'
-    for entry in "${repo%.}/asd.bash" "${repo%.}/pp.bash" "${repo%.}/dsa.bash" "${repo%.}/metrics.bash"; do
+    for entry in "${repo%.}"/{asd,pp,dsa,metrics,updates}.bash; do
         [[ -f $entry && -r $entry ]] || die "could not read $entry"
     done
     printf -v quoted_asd '%q' "${repo%.}/asd.bash"
     printf -v quoted_pp '%q' "${repo%.}/pp.bash"
     printf -v quoted_dsa '%q' "${repo%.}/dsa.bash"
+    printf -v quoted_updates '%q' "${repo%.}/updates.bash"
 fi
 
 # Copy all unmanaged bytes, including a missing final newline. Reject a
@@ -104,7 +105,13 @@ render_profile() {
         printf '        *i*)\n'
         printf '            [ ! -r %s ] || . %s\n' "$quoted_asd" "$quoted_asd"
         printf '            [ ! -r %s ] || . %s\n' "$quoted_pp" "$quoted_pp"
-        printf '            [ ! -r %s ] || . %s ;;\n' "$quoted_dsa" "$quoted_dsa"
+        printf '            [ ! -r %s ] || . %s\n' "$quoted_dsa" "$quoted_dsa"
+        printf '            if [ -r %s ]; then\n' "$quoted_updates"
+        printf '                . %s\n' "$quoted_updates"
+        printf '                _powerpath_load_update asd\n'
+        printf '                _powerpath_load_update pp\n'
+        printf '                _powerpath_load_update dsa\n'
+        printf '            fi ;;\n'
         printf '    esac\n'
         printf '%s\n' 'fi' "$finish"
     fi
@@ -168,5 +175,5 @@ if (( uninstall )); then
     printf 'Installer-managed hooks removed. Manual startup entries were left alone.\n'
 else
     printf 'Open a new Bash window and run pp, asd, or dsa. To use them in this window now:\n'
-    printf '  source %s\n' "$quoted_asd" "$quoted_pp" "$quoted_dsa"
+    printf '  source ~/.bashrc\n'
 fi
