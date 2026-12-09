@@ -28,6 +28,8 @@ Navigation
                  an index or an option.
 
 Listing options
+  -c INDEX       Copy the file or folder at INDEX to the clipboard
+                 (paste into Explorer/Finder/file manager).
   -a             Include dot-prefixed entries for this listing.
   -df 0|1        Hide or show files. This setting persists across sessions.
   -dd 0|1        Hide or show directories. This setting persists across sessions.
@@ -48,6 +50,7 @@ Sort modes
 Examples
   asd ..
   asd 3
+  asd -c 3
   asd -- 3
   asd -a -sort n ./project
   asd -s --lines
@@ -231,6 +234,50 @@ _asd_open_file() {
     esac
 }
 
+# Copy a file or folder itself to the system clipboard (paste into
+# Explorer/Finder/file manager), detecting the platform clipboard tool.
+_asd_copy_to_clipboard() {
+    local path=$1 win uri byte i char
+    case $OSTYPE in
+        msys*|cygwin*)
+            win=$(command cygpath -aw "$path") || return 1
+            POWERPATH_ASD_COPY_PATH=$win command powershell.exe -NoProfile -NonInteractive -STA -Command \
+                'try { Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Collections.Specialized.StringCollection; [void]$f.Add($env:POWERPATH_ASD_COPY_PATH); [System.Windows.Forms.Clipboard]::SetFileDropList($f) } catch { Write-Error $_; exit 1 }'
+            return ;;
+        darwin*)
+            POWERPATH_ASD_COPY_PATH=$path command osascript \
+                -e 'set the clipboard to POSIX file (system attribute "POWERPATH_ASD_COPY_PATH")' >/dev/null
+            return ;;
+    esac
+    if [[ -n ${WSL_DISTRO_NAME-}${WSL_INTEROP-} ]] && command -v powershell.exe >/dev/null; then
+        win=$(command wslpath -aw "$path") || return 1
+        WSLENV="POWERPATH_ASD_COPY_PATH${WSLENV:+:$WSLENV}" \
+        POWERPATH_ASD_COPY_PATH=$win command powershell.exe -NoProfile -NonInteractive -STA -Command \
+            'try { Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Collections.Specialized.StringCollection; [void]$f.Add($env:POWERPATH_ASD_COPY_PATH); [System.Windows.Forms.Clipboard]::SetFileDropList($f) } catch { Write-Error $_; exit 1 }'
+        return
+    fi
+    # Linux: text/uri-list with a percent-encoded file:// URI.
+    uri=file://
+    local LC_ALL=C
+    for ((i=0; i<${#path}; i++)); do
+        char=${path:i:1}
+        case $char in
+            [A-Za-z0-9/._~-]) uri+=$char ;;
+            *) printf -v byte '%%%02X' "'$char"; uri+=$byte ;;
+        esac
+    done
+    if [[ -n ${WAYLAND_DISPLAY-} ]] && command -v wl-copy >/dev/null; then
+        printf '%s\r\n' "$uri" | command wl-copy --type text/uri-list
+    elif command -v xclip >/dev/null; then
+        printf '%s\r\n' "$uri" | command xclip -selection clipboard -t text/uri-list
+    elif command -v xsel >/dev/null; then
+        printf '%s\r\n' "$uri" | command xsel --clipboard --input
+    else
+        printf 'asd: no clipboard tool found (install wl-copy or xclip)\n' >&2
+        return 1
+    fi
+}
+
 _asd_visual_width() {
     local value=$1 measured=${#1}
     if [[ $value == *[!$'\x20'-$'\x7e']* ]]; then
@@ -277,7 +324,7 @@ asd() {
     local entry suffix base end i history_count size= key value config= cell width=
     local bytes lines metrics_label metrics_module file_color= folder_color= gray= reset= entry_color
     local terminal=0 columns=1 slot=0 index_width index_color= display_name name_limit name_width folder_count=0
-    local show_hidden=0 show_size=0 show_lines=0 sort_mode=dmd files=1 dirs=1 files_option= dirs_option=
+    local show_hidden=0 show_size=0 show_lines=0 copy_mode=0 sort_mode=dmd files=1 dirs=1 files_option= dirs_option=
     local CDPATH=
     local -a entries=() records=() cells=() measurements=()
 
@@ -289,6 +336,7 @@ asd() {
                 target=$1; literal=1; break ;;
             -h|--help) _asd_help; return ;;
             -a) show_hidden=1 ;;
+            -c) copy_mode=1 ;;
             -s) show_size=1 ;;
             --lines) show_lines=1 ;;
             -df|-dd)
@@ -309,6 +357,11 @@ asd() {
         esac
         shift
     done
+
+    if (( copy_mode )) && { (( literal || ! have_target )) || [[ $target == *[!0-9]* || -z $target ]]; }; then
+        printf 'asd: -c expects an INDEX from the latest listing, e.g. asd -c 1\n' >&2
+        return 2
+    fi
 
     if [[ ${XDG_CONFIG_HOME-} == /* ]]; then
         config=$XDG_CONFIG_HOME/powerpath-bash/asd.conf
@@ -344,6 +397,18 @@ asd() {
                     return 1
                 fi
                 target=$(_asd_translate_path "${_asd_paths[index]}")
+                if (( copy_mode )); then
+                    if [[ ! -e $target && ! -L $target ]]; then
+                        printf 'asd: not found: %q (your listing may be stale)\n' "$target" >&2
+                        return 1
+                    fi
+                    if ! _asd_copy_to_clipboard "$target"; then
+                        printf 'asd: could not copy %q to the clipboard\n' "$target" >&2
+                        return 1
+                    fi
+                    printf 'Copied %s\n' "$target"
+                    return 0
+                fi
                 if [[ -f $target ]]; then
                     if ! _asd_open_file "$target"; then
                         printf 'asd: could not open %q with the default application\n' "$target" >&2

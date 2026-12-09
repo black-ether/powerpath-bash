@@ -94,6 +94,7 @@ archives and their checksums.
 dsa -i -l 1 ./project   # number the tree entries in display order
 pp add -i 2            # bookmark entry 2
 asd 2                  # enter the directory or open the file at entry 2
+asd -c 2               # copy entry 2 (file or folder) to the clipboard
 ```
 
 Run these commands directly in the same shell. An `asd` listing,

@@ -161,4 +161,37 @@ cross_env_paths() {
     equal "$(_asd_translate_path /nonexistent/plain)" /nonexistent/plain
 }
 run 'translate Git Bash and WSL path forms for shared bookmarks' cross_env_paths
+
+copy_to_clipboard() {
+    local stub=$root/clip-stubs
+    mkdir -p "$stub"
+    printf '%s\n' '#!/usr/bin/env bash' 'cat > "$CLIP_RECORD"; printf "%s\n" "$*" >> "$CLIP_RECORD"' > "$stub/xclip"
+    printf '%s\n' '#!/usr/bin/env bash' 'printf "C:\\fake\\%s\n" "${@: -1}"' > "$stub/wslpath"
+    printf '%s\n' '#!/usr/bin/env bash' 'printf "%s %s\n" "$WSLENV" "$POWERPATH_ASD_COPY_PATH" > "$CLIP_RECORD"' > "$stub/powershell.exe"
+    chmod +x "$stub/xclip" "$stub/wslpath" "$stub/powershell.exe"
+    export CLIP_RECORD=$root/clipboard
+    # Linux uri-list via xclip, percent-encoded.
+    PATH=$stub:$PATH WAYLAND_DISPLAY= _asd_copy_to_clipboard "$root/space dir/item.txt" ||
+        fail 'xclip copy failed'
+    grep -Fq "file://$root/space%20dir/item.txt" "$CLIP_RECORD" ||
+        fail "xclip uri wrong: $(cat "$CLIP_RECORD")"
+    grep -Fq 'text/uri-list' "$CLIP_RECORD" || fail 'xclip target not uri-list'
+    # WSL via powershell file-drop list with WSLENV forwarding.
+    PATH=$stub:$PATH WSL_DISTRO_NAME=Ubuntu _asd_copy_to_clipboard "$root/plain-file" ||
+        fail 'WSL copy failed'
+    grep -Fq 'POWERPATH_ASD_COPY_PATH' "$CLIP_RECORD" ||
+        fail 'WSL copy missing WSLENV forwarding'
+    grep -Fq 'C:' "$CLIP_RECORD" || fail 'WSL copy missing Windows path'
+    # asd -c INDEX integration.
+    builtin cd -- "$root"
+    asd > /dev/null
+    local idx
+    idx=$(find_index "$root/plain-file")
+    PATH=$stub:$PATH WAYLAND_DISPLAY= asd -c "$idx" > "$root/out.log" ||
+        fail 'asd -c INDEX failed'
+    grep -Fq "Copied $root/plain-file" "$root/out.log" ||
+        fail "asd -c did not confirm: $(cat "$root/out.log")"
+    if asd -c notanindex 2>/dev/null; then fail 'asd -c accepted non-index'; fi
+}
+run 'copy file/folder to clipboard cross-platform' copy_to_clipboard
 printf '1..%d\n' "$count"
