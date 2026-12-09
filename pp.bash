@@ -394,12 +394,50 @@ _pp_task_log_tail() {
     log_tail=$(printf '%s' "$raw" | tr -d '\000-\010\013-\037\177')
 }
 
+# Resolve declared output $1 against the caller's `project`, setting
+# `resolved_path` and `output_is_symlink` (1 when any path component is a
+# symlink). Intermediate and final symlinks are followed lexically so a
+# broken symlink still resolves to where it points. This validates
+# containment of declared outputs; it is not sandboxing.
+_pp_task_resolve_output() {
+    local output=$1 part target current=$project
+    local -a parts=()
+    output_is_symlink=0
+    IFS=/ read -r -a parts <<< "$output"
+    for part in "${parts[@]}"; do
+        if [[ -z $part || $part == . ]]; then continue; fi
+        current=$current/$part
+        if [[ -L $current ]]; then
+            output_is_symlink=1
+            target=$(readlink -- "$current") || return 1
+            if [[ $target == /* ]]; then
+                current=$target
+            else
+                current=${current%/*}/$target
+            fi
+            current=$(realpath -m -- "$current") || return 1
+        fi
+    done
+    resolved_path=$(realpath -m -- "$current") || return 1
+    if [[ -e $resolved_path ]]; then
+        resolved_path=$(realpath -- "$resolved_path") || return 1
+    fi
+}
+
+# True when the caller's `resolved_path` is the project or inside it.
+_pp_task_contained() {
+    [[ $project == / || $resolved_path == "$project" ||
+       $resolved_path == "$project"/* ]]
+}
+
 _pp_task() (
     local json=0 list=0 help=0 stream=-1 task project definition output log
     local revision run_status=0 interrupted=0 log_error= log_tail=
     local task_status=0 check_status=null result=0 i delimiter= CDPATH=
     local task_error= available=
+    local resolved_path= output_is_symlink=0 containment_failed=0
     local -a outputs=() checks=() names=()
+    local -a output_symlink=() output_resolved=() output_containment=()
     while (( $# )); do
         case $1 in
             --json) json=1; shift ;;
@@ -466,6 +504,12 @@ _pp_task() (
     _pp_task_validate_check "$definition" || { _pp_error "$task_error"; return 2; }
     task_error=
     _pp_task_read_outputs "$definition" || { _pp_error "$task_error"; return 2; }
+    for output in "${outputs[@]}"; do
+        if ! _pp_task_resolve_output "$output" || ! _pp_task_contained; then
+            _pp_error "declared output resolves outside the project: $output -> $resolved_path"
+            return 2
+        fi
+    done
     _pp_task_prepare_log "$task" || return
     revision=$(command git rev-parse --verify HEAD 2>/dev/null) || revision=
     trap 'interrupted=130' INT
@@ -482,6 +526,15 @@ _pp_task() (
     fi
     trap - INT TERM
     for output in "${outputs[@]}"; do
+        if _pp_task_resolve_output "$output" && _pp_task_contained; then
+            output_containment+=(passed)
+        else
+            output_containment+=(failed)
+            containment_failed=1
+            if (( result == 0 )); then result=1; fi
+        fi
+        output_symlink+=("$output_is_symlink")
+        output_resolved+=("$resolved_path")
         if [[ -e ./$output ]]; then
             checks+=(passed)
         else
@@ -509,7 +562,10 @@ _pp_task() (
         for i in "${!outputs[@]}"; do
             printf '%s{"path":' "$delimiter"
             _pp_json_string "${outputs[i]}"
-            printf ',"status":"%s"}' "${checks[i]}"
+            printf ',"status":"%s","symlink":%s,"resolved":' "${checks[i]}" \
+                "$([[ ${output_symlink[i]} == 1 ]] && printf true || printf false)"
+            _pp_json_string "${output_resolved[i]}"
+            printf ',"containment":"%s"}' "${output_containment[i]}"
             delimiter=,
         done
         printf ']}\n'
@@ -518,7 +574,16 @@ _pp_task() (
         if [[ $check_status != null ]]; then
             printf '  Verification script exited %d\n' "$check_status"
         fi
-        for i in "${!outputs[@]}"; do printf '  %s  %q\n' "${checks[i]}" "${outputs[i]}"; done
+        for i in "${!outputs[@]}"; do
+            printf '  %s  %q' "${checks[i]}" "${outputs[i]}"
+            if [[ ${output_symlink[i]} == 1 ]]; then
+                printf ' -> %s' "${output_resolved[i]}"
+            fi
+            if [[ ${output_containment[i]} == failed ]]; then
+                printf '  [containment failed]'
+            fi
+            printf '\n'
+        done
         printf '  Log  %s/%s\n' "${project%/}" "$log"
         if [[ $log_error ]]; then printf '  Log error  %s\n' "$log_error"; fi
         if (( result != 0 )) && [[ $log_tail ]]; then

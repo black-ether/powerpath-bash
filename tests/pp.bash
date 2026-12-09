@@ -109,7 +109,7 @@ mkdir -p "$sandbox/project/.pp/tasks" "$sandbox/project/subdir"
     printf '%s\n' 'grep -Fx -- "$1" "build result"' > "$tasks/build.check.bash"
     report=$(pp task --json build 'two words')
     [[ $report == *'"exit_code":0,"task_exit_code":0,"check_exit_code":0'* &&
-       $report == *'{"path":"build result","status":"passed"}'* ]] || fail 'successful task report'
+       $report == *'{"path":"build result","status":"passed","symlink":false,'* ]] || fail 'successful task report'
     [[ $(cat '../build result') == 'two words' ]] || fail 'task ignored its argument or project root'
     grep -Fq 'built' ../.pp/runs/build.* || fail 'missing task log'
     [[ $PWD == "$sandbox/project/subdir" ]] || fail 'task moved caller directory'
@@ -119,7 +119,7 @@ mkdir -p "$sandbox/project/.pp/tasks" "$sandbox/project/subdir"
     status=0
     report=$(pp task --json missing) || status=$?
     [[ $status == 1 && $report == *'"exit_code":1,"task_exit_code":0'* &&
-       $report == *'{"path":"absent","status":"missing"}'* ]] || fail 'missing output passed'
+       $report == *'{"path":"absent","status":"missing","symlink":false,'* ]] || fail 'missing output passed'
 
     printf '%s\n' 'true' > "$tasks/invalid.bash"
     printf '%s\n' 'exit 9' > "$tasks/invalid.check.bash"
@@ -168,7 +168,7 @@ mkdir -p "$sandbox/baseline/.pp/tasks" "$sandbox/baseline/sub" "$sandbox/elsewhe
     printf '%s\n' 'printf "ok\n" > made.txt' > "$tasks/make.bash"
     printf '# comment\r\n\r\nmade.txt\r\n' > "$tasks/make.outputs"
     report=$(pp task --json make)
-    [[ $report == *'{"path":"made.txt","status":"passed"}'* ]] ||
+    [[ $report == *'{"path":"made.txt","status":"passed","symlink":false,'* ]] ||
         fail 'outputs comments, blanks, or CRLF were not tolerated'
     [[ $PWD == "$sandbox/baseline/sub" ]] || fail 'task moved caller directory'
 )
@@ -439,3 +439,53 @@ PYEOF
 else
     printf 'ok - project task json/pty checks skipped (no python3)\n'
 fi
+
+# Output containment: symlink escape rejected, inside symlink disclosed,
+# broken symlink missing, escape created during the run fails verification.
+mkdir -p "$sandbox/contain/proj/.pp/tasks" "$sandbox/contain/proj/real" \
+    "$sandbox/contain/outside"
+printf 'secret\n' > "$sandbox/contain/outside/thing"
+printf 'inside\n' > "$sandbox/contain/proj/real/thing"
+(
+    cd "$sandbox/contain/proj"
+    printf '%s\n' 'touch ran' > .pp/tasks/make.bash
+
+    ln -s "$sandbox/contain/outside" dist
+    printf '%s\n' 'dist/thing' > .pp/tasks/make.outputs
+    status=0; message=$(pp task make 2>&1) || status=$?
+    [[ $status == 2 && ! -e ran &&
+       $message == *'resolves outside the project'* ]] ||
+        fail "intermediate symlink escape not rejected: $status $message"
+    rm dist
+
+    ln -s "$sandbox/contain/outside/thing" linked
+    printf '%s\n' 'linked' > .pp/tasks/make.outputs
+    status=0; pp task make 2>/dev/null || status=$?
+    [[ $status == 2 && ! -e ran ]] || fail 'final symlink escape not rejected'
+    rm linked
+
+    ln -s real alias
+    printf '%s\n' 'alias/thing' > .pp/tasks/make.outputs
+    report=$(pp task --json make)
+    [[ -e ran && $report == *'"status":"passed","symlink":true'* &&
+       $report == *'"containment":"passed"'* &&
+       $report == *"$sandbox/contain/proj/real/thing"* ]] ||
+        fail "inside symlink not allowed/disclosed: $report"
+
+    ln -s real/gone broken
+    printf '%s\n' 'broken' > .pp/tasks/make.outputs
+    status=0; report=$(pp task --json make) || status=$?
+    [[ $status == 1 && $report == *'"status":"missing","symlink":true'* ]] ||
+        fail "broken symlink not treated as missing: $status $report"
+
+    printf '%s\n' "ln -sfn $sandbox/contain/outside/thing sneaky" > .pp/tasks/make.bash
+    printf '%s\n' 'sneaky' > .pp/tasks/make.outputs
+    status=0; report=$(pp task --json make) || status=$?
+    [[ $status == 1 && $report == *'"containment":"failed"'* ]] ||
+        fail "escape created during run not caught: $status $report"
+    rm sneaky
+    status=0; summary=$(pp task make) || status=$?
+    [[ $status == 1 && $summary == *'[containment failed]'* ]] ||
+        fail "containment failure not in summary: $summary"
+)
+printf 'ok - project task output containment\n'
