@@ -344,3 +344,34 @@ mkdir -p "$sandbox/stream/.pp/tasks"
     [[ $(cat read.txt) == secret ]] || fail 'non-JSON mode did not inherit stdin'
 )
 printf 'ok - project task streaming and stdin policy\n'
+
+# Bounded failure diagnostics in the summary and the JSON receipt.
+mkdir -p "$sandbox/diag/.pp/tasks"
+(
+    cd "$sandbox/diag"
+    printf '%s\n' 'for i in $(seq 1 30); do printf "line-%s\n" "$i"; done; exit 4' \
+        > .pp/tasks/noisy.bash
+    status=0; summary=$(pp task noisy) || status=$?
+    [[ $status == 4 && $summary == *'Last log lines:'* &&
+       $summary == *'line-30'* && $summary == *'line-11'* &&
+       $summary != *'line-10'* && $summary != *'line-1'$'\n'* ]] ||
+        fail "failure tail not bounded to 20 lines: $summary"
+    status=0; report=$(pp task --json noisy) || status=$?
+    [[ $status == 4 && $report == *'"log_error":null,"log_tail":"line-11'* &&
+       $report == *'line-30"'* ]] || fail "JSON log_tail missing or unbounded: $report"
+    printf '%s\n' 'printf "fine\n"' > .pp/tasks/fine.bash
+    report=$(pp task --json fine)
+    [[ $report == *'"log_tail":null'* ]] || fail 'success receipt log_tail not null'
+
+    printf '%s\n' 'printf "x%.0s" $(seq 1 9000); printf "\nENDMARK\n"; exit 1' \
+        > .pp/tasks/huge.bash
+    status=0; report=$(pp task --json huge) || status=$?
+    [[ $status == 1 && $report == *'[truncated]'* && $report == *'ENDMARK'* &&
+       ${#report} -lt 5000 ]] || fail "byte bound not applied: ${#report} bytes"
+
+    printf '%s\n' 'printf "bad\001\002bytes\n"; exit 1' > .pp/tasks/ctrl.bash
+    status=0; report=$(pp task --json ctrl) || status=$?
+    [[ $status == 1 && $report == *'"log_tail":"badbytes"'* ]] ||
+        fail "control characters not stripped from log_tail: $report"
+)
+printf 'ok - project task bounded failure diagnostics\n'

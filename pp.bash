@@ -366,9 +366,35 @@ _pp_task_exec() {
     fi
 }
 
+# Set the caller's `log_tail` to a bounded diagnostic from the log: at most
+# the last 20 lines and at most 4096 bytes, truncation marked, control
+# characters (other than tab/newline) stripped so JSON stays valid. The log
+# file itself is never altered.
+_pp_task_log_tail() {
+    local LC_ALL=C raw size truncated=0
+    log_tail=
+    size=$(wc -c < "$log" 2>/dev/null) || return 0
+    size=${size//[[:space:]]/}
+    raw=$(tail -c 16384 -- "$log" 2>/dev/null | tail -n 20) || return 0
+    if (( size > 16384 )); then truncated=1; fi
+    if (( ${#raw} > 4096 )); then
+        raw=${raw: -4096}
+        truncated=1
+        if [[ $raw == *$'\n'* ]]; then
+            raw=${raw#*$'\n'}
+        else
+            while [[ $raw == [$'\x80'-$'\xbf']* ]]; do raw=${raw:1}; done
+        fi
+    elif (( truncated )) && [[ $raw == *$'\n'* ]]; then
+        raw=${raw#*$'\n'}
+    fi
+    if (( truncated )); then raw="[truncated]"$'\n'"$raw"; fi
+    log_tail=$(printf '%s' "$raw" | tr -d '\000-\010\013-\037\177')
+}
+
 _pp_task() (
     local json=0 list=0 help=0 stream=-1 task project definition output log
-    local revision run_status=0 interrupted=0 log_error=
+    local revision run_status=0 interrupted=0 log_error= log_tail=
     local task_status=0 check_status=null result=0 i delimiter= CDPATH=
     local task_error= available=
     local -a outputs=() checks=() names=()
@@ -463,6 +489,7 @@ _pp_task() (
     done
     if (( result == 0 )) && [[ $log_error ]]; then result=1; fi
     if [[ $log_error ]]; then _pp_error "warning: $log_error"; fi
+    if (( result != 0 )); then _pp_task_log_tail; fi
 
     if (( json )); then
         printf '{"task":'
@@ -474,6 +501,8 @@ _pp_task() (
         _pp_json_string "${project%/}/$log"
         printf ',"log_error":'
         if [[ $log_error ]]; then _pp_json_string "$log_error"; else printf 'null'; fi
+        printf ',"log_tail":'
+        if (( result != 0 )); then _pp_json_string "$log_tail"; else printf 'null'; fi
         printf ',"outputs":['
         for i in "${!outputs[@]}"; do
             printf '%s{"path":' "$delimiter"
@@ -490,6 +519,12 @@ _pp_task() (
         for i in "${!outputs[@]}"; do printf '  %s  %q\n' "${checks[i]}" "${outputs[i]}"; done
         printf '  Log  %s/%s\n' "${project%/}" "$log"
         if [[ $log_error ]]; then printf '  Log error  %s\n' "$log_error"; fi
+        if (( result != 0 )) && [[ $log_tail ]]; then
+            printf '  Last log lines:\n'
+            while IFS= read -r output; do
+                printf '    %s\n' "$output"
+            done <<< "$log_tail"
+        fi
     fi
     return "$result"
 )

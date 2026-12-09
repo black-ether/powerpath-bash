@@ -282,6 +282,8 @@ captured only. `--stream` and `--quiet` force either mode, and conflicting
 presentation flags (`--stream` with `--quiet` or `--json`) are rejected.
 In `--json` mode stdout carries only the JSON report and the task reads
 stdin from `/dev/null`, so a prompting task fails fast instead of hanging.
+On failure, the summary and the JSON report include a bounded log tail
+(at most 20 lines and 4096 bytes); the full log stays in `.pp/runs/`.
 Logs are written to `.pp/runs/`; when `pp` creates that directory it also writes a
 `.pp/runs/.gitignore` containing `*` so logs stay out of `git status`.
 Symlinked `.pp`, `.pp/tasks`, or `.pp/runs` directories are refused, and a
