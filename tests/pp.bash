@@ -136,3 +136,40 @@ mkdir -p "$sandbox/project/.pp/tasks" "$sandbox/project/subdir"
        ! -e ../checker-ran ]] || fail 'task failure was ignored or verification ran'
 )
 printf 'ok - project task results, logs, and verification\n'
+
+# Baseline task behaviour pinned before the verified-actions milestones:
+# error exits, argument pass-through, and the human summary shape.
+mkdir -p "$sandbox/baseline/.pp/tasks" "$sandbox/baseline/sub" "$sandbox/elsewhere"
+(
+    cd "$sandbox/elsewhere"
+    status=0; pp task build 2>/dev/null || status=$?
+    [[ $status == 1 ]] || fail 'task outside a project did not exit 1'
+)
+(
+    cd "$sandbox/baseline/sub"
+    tasks=../.pp/tasks
+    printf '%s\n' 'printf "args:%s:%s\n" "$1" "$2"' > "$tasks/echo.bash"
+    status=0; pp task nosuchtask 2>/dev/null || status=$?
+    [[ $status == 1 ]] || fail 'unknown task did not exit 1'
+    status=0; pp task ../echo 2>/dev/null || status=$?
+    [[ $status == 2 ]] || fail 'invalid task name did not exit 2'
+    summary=$(pp task echo --help --json)
+    [[ $summary == *'echo exited 0'* && $summary == *'Log  '* ]] ||
+        fail 'human task summary changed shape'
+    grep -Fq 'args:--help:--json' ../.pp/runs/echo.* ||
+        fail 'arguments after the task name were not passed through untouched'
+
+    printf '%s\n' 'touch ran-anyway' > "$tasks/escape.bash"
+    printf '%s\n' '../outside' > "$tasks/escape.outputs"
+    status=0; pp task escape 2>/dev/null || status=$?
+    [[ $status == 2 && ! -e ../ran-anyway ]] ||
+        fail 'invalid output path did not stop the task before running'
+
+    printf '%s\n' 'printf "ok\n" > made.txt' > "$tasks/make.bash"
+    printf '# comment\r\n\r\nmade.txt\r\n' > "$tasks/make.outputs"
+    report=$(pp task --json make)
+    [[ $report == *'{"path":"made.txt","status":"passed"}'* ]] ||
+        fail 'outputs comments, blanks, or CRLF were not tolerated'
+    [[ $PWD == "$sandbox/baseline/sub" ]] || fail 'task moved caller directory'
+)
+printf 'ok - project task baseline errors and pass-through\n'
