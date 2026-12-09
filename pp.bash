@@ -204,6 +204,11 @@ _pp_task_usage() {
         '--stream forces live output, --quiet forces captured-only;' \
         'conflicting presentation flags are rejected.' \
         '' \
+        'Declared outputs must resolve inside the project; symlink' \
+        'escapes are rejected. Reports separate execution, verification,' \
+        'and observed output changes. This is containment validation,' \
+        'not sandboxing.' \
+        '' \
         'Exit codes: 0 success; the task or check exit code on failure;' \
         '1 for a missing output, unknown task, no project, or log failure;' \
         '2 for usage and configuration errors.'
@@ -786,12 +791,29 @@ _pp_task() (
         done
         printf ']}}\n'
     else
-        printf '%s exited %d\n' "$task" "$task_status"
+        printf '%s exited %d' "$task" "$task_status"
+        if [[ $duration_ms != null ]]; then
+            if (( duration_ms >= 1000 )); then
+                printf ' in %d.%ds' $((duration_ms / 1000)) \
+                    $(((duration_ms % 1000) / 100))
+            else
+                printf ' in %dms' "$duration_ms"
+            fi
+        fi
+        printf '\n'
+        if [[ $revision ]]; then
+            printf '  Revision  %s' "${revision:0:12}"
+            if [[ $dirty == true ]]; then printf ' (dirty)'; fi
+            printf '\n'
+        fi
         if [[ $check_status != null ]]; then
             printf '  Verification script exited %d\n' "$check_status"
+        elif [[ $check_word == skipped ]]; then
+            printf '  Verification script skipped\n'
         fi
         for i in "${!outputs[@]}"; do
-            printf '  %s  %q' "${checks[i]}" "${outputs[i]}"
+            printf '  %s  %q  [%s]' "${checks[i]}" "${outputs[i]}" \
+                "${output_change[i]}"
             if [[ ${output_symlink[i]} == 1 ]]; then
                 printf ' -> %s' "${output_resolved[i]}"
             fi

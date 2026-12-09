@@ -612,3 +612,23 @@ mkdir -p "$sandbox/axes/.pp/tasks"
         fail "no-output axes wrong: $report"
 )
 printf 'ok - project task three-axis receipt\n'
+
+# Human presentation: duration, change markers, skipped verification.
+mkdir -p "$sandbox/present/.pp/tasks"
+(
+    cd "$sandbox/present"
+    printf '%s\n' 'printf "x\n" > out.txt' > .pp/tasks/make.bash
+    printf '%s\n' 'out.txt' > .pp/tasks/make.outputs
+    summary=$(pp task make)
+    [[ $summary == *'make exited 0 in '* &&
+       $summary == *'passed  out.txt  [created]'* ]] ||
+        fail "presentation summary wrong: $summary"
+    printf '%s\n' 'true' > .pp/tasks/make.check.bash
+    printf '%s\n' 'exit 2' > .pp/tasks/make.bash
+    status=0; summary=$(pp task make) || status=$?
+    [[ $status == 2 && $summary == *'Verification script skipped'* ]] ||
+        fail "skipped verification not presented: $summary"
+    help=$(pp task --help)
+    [[ $help == *'not sandboxing'* ]] || fail 'help omits containment limits'
+)
+printf 'ok - project task receipt presentation\n'

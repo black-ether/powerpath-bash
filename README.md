@@ -273,10 +273,33 @@ discovery of the others.
 You can invoke tasks from project subdirectories and pass arguments after
 the name; flags are recognised only before the name, and arguments after it
 pass through untouched. A failed task, failed verification script, or
-missing required output makes the command fail. Output checks verify
-existence. Use the verification script to check freshness or contents when
-those matter. The JSON report includes exit codes, output checks, the
-starting Git revision when available, and the log path. On a terminal, task
+missing required output makes the command fail.
+
+Declared outputs are containment-validated: regular files and directories
+inside the project are allowed, symlinks resolving inside the project are
+allowed and disclosed in the report with their resolved path, and outputs
+resolving outside the project — including escape through an intermediate
+symlink — are rejected before the task runs and revalidated afterward.
+Broken symlinks count as missing outputs. This is containment validation
+of declared outputs, **not sandboxing**: a task script can still read or
+write anywhere you can.
+
+The JSON report keeps three independent axes. *Execution*: exit codes,
+duration, starting Git revision and dirty state (captured before any run
+artifacts are created), and logging status. *Verification*: the check
+script result (`passed`, `failed`, `skipped`, or `absent`), declared-output
+requirements, and containment. *Observation*: before/after output changes
+(`created`, `modified`, `unchanged`, `removed`, `missing`, or
+`indeterminate`) with size, mtime, and SHA-256 fingerprints for regular
+files up to 16 MiB. Directories are observed by metadata only and never
+recursively hashed; non-regular files are never read; external files are
+never hashed. The report states the observation basis (`sha256`,
+`metadata`, or `none`) and why any hash is absent (`omitted_size`,
+`omitted_type`, `omitted_containment`, `unavailable`, or `missing`).
+Observation is evidence, not correctness: *unchanged does not mean stale*,
+*modified does not mean correct*, and metadata-only observation cannot see
+content changes that preserve size and mtime. Use the verification script
+to check freshness or contents when those matter. On a terminal, task
 output streams live while still being captured to the log; piped output is
 captured only. `--stream` and `--quiet` force either mode, and conflicting
 presentation flags (`--stream` with `--quiet` or `--json`) are rejected.
