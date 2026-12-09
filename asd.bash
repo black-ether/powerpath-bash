@@ -190,8 +190,23 @@ _asd_open_file() {
                 'try { Invoke-Item -LiteralPath $env:POWERPATH_ASD_OPEN_PATH -ErrorAction Stop } catch { Write-Error $_; exit 1 }' ;;
         darwin*) command open "$file" ;;
         *)
-            if [[ -n ${WSL_DISTRO_NAME-}${WSL_INTEROP-} ]] && command -v wslview >/dev/null; then
-                command wslview "$file"
+            if [[ -n ${WSL_DISTRO_NAME-}${WSL_INTEROP-} ]]; then
+                # WSL: open with the Windows default application, like
+                # PowerShell. wslview (wslu) is not always installed and
+                # xdg-open usually is not either, so fall back to
+                # powershell.exe Invoke-Item with the Windows path.
+                if command -v wslview >/dev/null; then
+                    command wslview "$file"
+                elif command -v wslpath >/dev/null && command -v powershell.exe >/dev/null; then
+                    win=$(command wslpath -aw "$file") || return 1
+                    POWERPATH_ASD_OPEN_PATH=$win command powershell.exe -NoProfile -NonInteractive -Command \
+                        'try { Invoke-Item -LiteralPath $env:POWERPATH_ASD_OPEN_PATH -ErrorAction Stop } catch { Write-Error $_; exit 1 }'
+                elif command -v explorer.exe >/dev/null; then
+                    # explorer.exe exits nonzero even on success.
+                    command explorer.exe "$(command wslpath -aw "$file" 2>/dev/null || printf '%s' "$file")" || true
+                else
+                    command xdg-open "$file"
+                fi
             else
                 command xdg-open "$file"
             fi ;;
