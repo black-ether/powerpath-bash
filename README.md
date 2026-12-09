@@ -337,6 +337,7 @@ are run unambiguously with `pp task run list` / `pp task run run`; bare
 ```bash
 asd
 asd 1          # enter the folder or open the file shown as 1
+asd -c 1       # copy entry 1 (file or folder) to the clipboard
 asd ..         # move to the parent directory and list it
 asd -          # go back using asd's recent history
 asd "$HOME"    # navigate directly to a directory
@@ -349,8 +350,13 @@ entry per line. The default order is **last modified, newest first**. Each
 successful listing replaces the numbered list. An indexed folder changes the current directory
 and shows a fresh list; an indexed file opens with the default application and
 leaves the current directory and list alone. Opening a file uses Windows shell
-associations from Git Bash, `xdg-open` on Linux, or `wslview` when present
-in WSL. The launcher needs to be available.
+associations from Git Bash and WSL (via PowerShell `Invoke-Item`, or
+`wslview` when present), `open` on macOS, or `xdg-open` on Linux.
+`asd -c INDEX` copies the file or folder itself to the clipboard, ready to
+paste into Explorer, Finder, a file manager, or a browser upload: Windows
+file-drop list from Git Bash/WSL, POSIX file on macOS, `text/uri-list` via
+`wl-copy`/`xclip` on Linux. Bookmarks shared between Git Bash and WSL are
+translated between `/c/...` and `/mnt/c/...` path forms automatically.
 
 ```bash
 asd -a                 # include hidden entries this time
