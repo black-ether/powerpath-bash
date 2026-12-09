@@ -171,7 +171,7 @@ copy_to_clipboard() {
     chmod +x "$stub/xclip" "$stub/wslpath" "$stub/powershell.exe"
     export CLIP_RECORD=$root/clipboard
     # Linux uri-list via xclip, percent-encoded.
-    PATH=$stub:$PATH WAYLAND_DISPLAY= _asd_copy_to_clipboard "$root/space dir/item.txt" ||
+    PATH=$stub:$PATH OSTYPE=linux-gnu WAYLAND_DISPLAY= _asd_copy_to_clipboard "$root/space dir/item.txt" ||
         fail 'xclip copy failed'
     grep -Fq "file://$root/space%20dir/item.txt" "$CLIP_RECORD" ||
         fail "xclip uri wrong: $(cat "$CLIP_RECORD")"
@@ -187,7 +187,7 @@ copy_to_clipboard() {
     asd > /dev/null
     local idx
     idx=$(find_index "$root/plain-file")
-    PATH=$stub:$PATH WAYLAND_DISPLAY= asd -c "$idx" > "$root/out.log" ||
+    PATH=$stub:$PATH OSTYPE=linux-gnu WAYLAND_DISPLAY= asd -c "$idx" > "$root/out.log" ||
         fail 'asd -c INDEX failed'
     grep -Fq "Copied $root/plain-file" "$root/out.log" ||
         fail "asd -c did not confirm: $(cat "$root/out.log")"
