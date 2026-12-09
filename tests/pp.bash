@@ -3,6 +3,9 @@ set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 sandbox=$(mktemp -d)
+# Canonicalise: on Git Bash mktemp gives /tmp/... while stored bookmark
+# paths use the /c/Users/.../Temp/... form of the same directory.
+sandbox=$(cd "$sandbox" && pwd -P)
 trap 'rm -rf -- "$sandbox"' EXIT
 export XDG_DATA_HOME=$sandbox/data XDG_CONFIG_HOME=$sandbox/config
 source "$repo/asd.bash"
