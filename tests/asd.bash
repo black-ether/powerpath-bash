@@ -148,7 +148,7 @@ wsl_open_fallback() {
     printf '%s\n' '#!/usr/bin/env bash' 'printf "%s %s\n" "$WSLENV" "$POWERPATH_ASD_OPEN_PATH" > "$WSL_OPEN_RECORD"' > "$stub/powershell.exe"
     chmod +x "$stub/wslpath" "$stub/powershell.exe"
     export WSL_OPEN_RECORD=$root/wsl-opened
-    PATH=$stub:$PATH WSL_DISTRO_NAME=Ubuntu _asd_open_file "$root/note.md" ||
+    PATH=$stub:$PATH OSTYPE=linux-gnu WSL_DISTRO_NAME=Ubuntu _asd_open_file "$root/note.md" ||
         fail 'WSL open fallback failed'
     grep -Fq 'POWERPATH_ASD_OPEN_PATH' "$WSL_OPEN_RECORD" && grep -Fq 'C:' "$WSL_OPEN_RECORD" ||
         fail "WSL open did not pass a Windows path: $(cat "$WSL_OPEN_RECORD")"
@@ -177,7 +177,7 @@ copy_to_clipboard() {
         fail "xclip uri wrong: $(cat "$CLIP_RECORD")"
     grep -Fq 'text/uri-list' "$CLIP_RECORD" || fail 'xclip target not uri-list'
     # WSL via powershell file-drop list with WSLENV forwarding.
-    PATH=$stub:$PATH WSL_DISTRO_NAME=Ubuntu _asd_copy_to_clipboard "$root/plain-file" ||
+    PATH=$stub:$PATH OSTYPE=linux-gnu WSL_DISTRO_NAME=Ubuntu _asd_copy_to_clipboard "$root/plain-file" ||
         fail 'WSL copy failed'
     grep -Fq 'POWERPATH_ASD_COPY_PATH' "$CLIP_RECORD" ||
         fail 'WSL copy missing WSLENV forwarding'
