@@ -498,12 +498,38 @@ _pp_task_snapshot() {
     fi
 }
 
+# Print one declared-output receipt entry (index $1) as JSON, using the
+# caller's snapshot/containment arrays. Shared by the flat `outputs` list
+# and the `observation` axis so the two cannot drift.
+_pp_task_json_output() {
+    local i=$1
+    printf '{"path":'
+    _pp_json_string "${outputs[i]}"
+    printf ',"status":"%s","symlink":%s,"resolved":' "${checks[i]}" \
+        "$([[ ${output_symlink[i]} == 1 ]] && printf true || printf false)"
+    _pp_json_string "${output_resolved[i]}"
+    printf ',"containment":"%s","change":"%s","basis":"%s"' \
+        "${output_containment[i]}" "${output_change[i]}" "${output_basis[i]}"
+    printf ',"type_before":"%s","type_after":"%s"' \
+        "${before_type[i]}" "${after_type[i]}"
+    printf ',"size_before":%s,"size_after":%s' \
+        "${before_size[i]}" "${after_size[i]}"
+    printf ',"mtime_before":%s,"mtime_after":%s' \
+        "${before_mtime[i]}" "${after_mtime[i]}"
+    printf ',"sha256_before":'
+    if [[ ${before_hash[i]} ]]; then _pp_json_string "${before_hash[i]}"; else printf 'null'; fi
+    printf ',"sha256_after":'
+    if [[ ${after_hash[i]} ]]; then _pp_json_string "${after_hash[i]}"; else printf 'null'; fi
+    printf ',"hash_status_before":"%s","hash_status_after":"%s"}' \
+        "${before_hash_status[i]}" "${after_hash_status[i]}"
+}
+
 _pp_task() (
     local json=0 list=0 help=0 stream=-1 task project definition output log
     local revision dirty=null started_at= duration_ms=null now_ms= start_ms=
     local run_status=0 interrupted=0 log_error= log_tail=
     local task_status=0 check_status=null result=0 i delimiter= CDPATH=
-    local task_error= available=
+    local task_error= available= has_check=0 check_word= outputs_word= containment_word=
     local resolved_path= output_is_symlink=0 containment_failed=0
     local -a outputs=() checks=() names=()
     local -a output_symlink=() output_resolved=() output_containment=()
@@ -577,6 +603,7 @@ _pp_task() (
     fi
     task_error=
     _pp_task_validate_check "$definition" || { _pp_error "$task_error"; return 2; }
+    if [[ -f $definition.check.bash ]]; then has_check=1; fi
     task_error=
     _pp_task_read_outputs "$definition" || { _pp_error "$task_error"; return 2; }
     for output in "${outputs[@]}"; do
@@ -689,6 +716,29 @@ _pp_task() (
     if (( result == 0 )) && [[ $log_error ]]; then result=1; fi
     if [[ $log_error ]]; then _pp_error "warning: $log_error"; fi
     if (( result != 0 )); then _pp_task_log_tail; fi
+    if (( ! has_check )); then
+        check_word=absent
+    elif [[ $check_status == null ]]; then
+        check_word=skipped
+    elif (( check_status == 0 )); then
+        check_word=passed
+    else
+        check_word=failed
+    fi
+    if (( ${#outputs[@]} == 0 )); then
+        outputs_word=none
+        containment_word=none
+    else
+        outputs_word=passed
+        containment_word=passed
+        for i in "${!outputs[@]}"; do
+            if [[ ${checks[i]} != passed ]]; then outputs_word=failed; fi
+            if [[ ${output_containment[i]} != passed ]]; then
+                outputs_word=failed
+                containment_word=failed
+            fi
+        done
+    fi
 
     if (( json )); then
         printf '{"schema":1,"task":'
@@ -708,29 +758,33 @@ _pp_task() (
         printf ',"log_tail":'
         if (( result != 0 )); then _pp_json_string "$log_tail"; else printf 'null'; fi
         printf ',"outputs":['
+        delimiter=
         for i in "${!outputs[@]}"; do
-            printf '%s{"path":' "$delimiter"
-            _pp_json_string "${outputs[i]}"
-            printf ',"status":"%s","symlink":%s,"resolved":' "${checks[i]}" \
-                "$([[ ${output_symlink[i]} == 1 ]] && printf true || printf false)"
-            _pp_json_string "${output_resolved[i]}"
-            printf ',"containment":"%s","change":"%s","basis":"%s"' \
-                "${output_containment[i]}" "${output_change[i]}" "${output_basis[i]}"
-            printf ',"type_before":"%s","type_after":"%s"' \
-                "${before_type[i]}" "${after_type[i]}"
-            printf ',"size_before":%s,"size_after":%s' \
-                "${before_size[i]}" "${after_size[i]}"
-            printf ',"mtime_before":%s,"mtime_after":%s' \
-                "${before_mtime[i]}" "${after_mtime[i]}"
-            printf ',"sha256_before":'
-            if [[ ${before_hash[i]} ]]; then _pp_json_string "${before_hash[i]}"; else printf 'null'; fi
-            printf ',"sha256_after":'
-            if [[ ${after_hash[i]} ]]; then _pp_json_string "${after_hash[i]}"; else printf 'null'; fi
-            printf ',"hash_status_before":"%s","hash_status_after":"%s"}' \
-                "${before_hash_status[i]}" "${after_hash_status[i]}"
+            printf '%s' "$delimiter"
+            _pp_task_json_output "$i"
             delimiter=,
         done
-        printf ']}\n'
+        printf '],"execution":{"task_exit_code":%d,"duration_ms":%s,"revision":' \
+            "$task_status" "$duration_ms"
+        if [[ $revision ]]; then _pp_json_string "$revision"; else printf 'null'; fi
+        printf ',"dirty":%s,"started_at":' "$dirty"
+        if [[ $started_at ]]; then _pp_json_string "$started_at"; else printf 'null'; fi
+        printf ',"log":'
+        _pp_json_string "${project%/}/$log"
+        printf ',"log_error":'
+        if [[ $log_error ]]; then _pp_json_string "$log_error"; else printf 'null'; fi
+        printf '},"verification":{"check_status":"%s","check_exit_code":%s' \
+            "$check_word" "$check_status"
+        printf ',"outputs_status":"%s","containment_status":"%s"}' \
+            "$outputs_word" "$containment_word"
+        printf ',"observation":{"outputs":['
+        delimiter=
+        for i in "${!outputs[@]}"; do
+            printf '%s' "$delimiter"
+            _pp_task_json_output "$i"
+            delimiter=,
+        done
+        printf ']}}\n'
     else
         printf '%s exited %d\n' "$task" "$task_status"
         if [[ $check_status != null ]]; then

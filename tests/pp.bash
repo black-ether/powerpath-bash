@@ -575,3 +575,40 @@ mkdir -p "$sandbox/snap/.pp/tasks"
         fail "unavailable-hash snapshot wrong: $report"
 )
 printf 'ok - project task output snapshots\n'
+
+# Three-axis receipt: execution / verification / observation, with check
+# absent vs skipped distinguished.
+mkdir -p "$sandbox/axes/.pp/tasks"
+(
+    cd "$sandbox/axes"
+    printf '%s\n' 'printf "x\n" > out.txt' > .pp/tasks/make.bash
+    printf '%s\n' 'out.txt' > .pp/tasks/make.outputs
+    report=$(pp task --json make)
+    [[ $report == *'"execution":{"task_exit_code":0,"duration_ms":'* &&
+       $report == *'"verification":{"check_status":"absent","check_exit_code":null,"outputs_status":"passed","containment_status":"passed"}'* &&
+       $report == *'"observation":{"outputs":[{"path":"out.txt"'* ]] ||
+        fail "absent-check axes wrong: $report"
+
+    printf '%s\n' 'true' > .pp/tasks/make.check.bash
+    report=$(pp task --json make)
+    [[ $report == *'"check_status":"passed","check_exit_code":0'* ]] ||
+        fail "passed-check axis wrong: $report"
+
+    printf '%s\n' 'exit 5' > .pp/tasks/make.bash
+    status=0; report=$(pp task --json make) || status=$?
+    [[ $status == 5 && $report == *'"check_status":"skipped","check_exit_code":null'* ]] ||
+        fail "skipped-check axis wrong: $status $report"
+
+    printf '%s\n' 'true' > .pp/tasks/make.bash
+    printf '%s\n' 'exit 7' > .pp/tasks/make.check.bash
+    status=0; report=$(pp task --json make) || status=$?
+    [[ $status == 7 && $report == *'"check_status":"failed","check_exit_code":7'* ]] ||
+        fail "failed-check axis wrong: $status $report"
+
+    rm .pp/tasks/make.outputs .pp/tasks/make.check.bash
+    report=$(pp task --json make)
+    [[ $report == *'"outputs_status":"none","containment_status":"none"'* &&
+       $report == *'"observation":{"outputs":[]}'* ]] ||
+        fail "no-output axes wrong: $report"
+)
+printf 'ok - project task three-axis receipt\n'
