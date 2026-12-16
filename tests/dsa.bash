@@ -162,6 +162,9 @@ compact_af=$(COLUMNS=100 dsa -c -af "$compact_tree")
 [[ $compact_af != *'guide.md'* && $compact_af != *'sample.go'* ]]
 [[ $compact_af != *'node_modules'* && $compact_af != *'scratch.txt'* ]]
 [[ $compact_af == *'auto filter: only'*'exclude fixtures'* ]]
+compact_is=$(COLUMNS=100 dsa -c -is '*.md' "$compact_tree")
+[[ $compact_is == *'docs/guide.md'* && $compact_is == *'report-*.md ×4'* ]]
+[[ $compact_is != *'main.go'* ]]
 compact_lines=$(COLUMNS=100 dsa -c --lines "$compact_tree")
 [[ $compact_lines == *'main.go 150L'* ]]
 compact_capped=$(COLUMNS=100 dsa -c -l 0 "$compact_tree")
