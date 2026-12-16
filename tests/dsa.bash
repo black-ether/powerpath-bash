@@ -129,6 +129,7 @@ printf '\ntree/\n├── [1] a/\n│   ╰── [2] guide.md\n╰── [3] b
 dsa -i -l 1 -is '*.md' "$tree" > "$sandbox/actual"
 diff -u "$sandbox/expected" "$sandbox/actual"
 [[ ${_asd_paths[2]} == "$tree/a/guide.md" && ${_asd_paths[4]} == "$tree/b/readme.MD" ]]
+[[ $(dsa -l 1 -is '*.md,*.txt' "$tree") == *'guide.md'* ]]
 json=$(dsa -j -l 1 -is md "$tree")
 [[ $json == *'"Name":"guide.md"'* && $json != *'TRACE.LOG'* && $json != *'"Name":"note"'* ]]
 if dsa -is 2>/dev/null; then exit 1; fi

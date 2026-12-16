@@ -256,6 +256,10 @@ isolate_type() {
     equal "${#_asd_paths[@]}" 4
     asd -is '*.md' -is '*.txt' >"$root/list"
     equal "${#_asd_paths[@]}" 5
+    asd -is '*.md, *.txt' >"$root/list"
+    equal "${#_asd_paths[@]}" 5
+    asd -is 'md,txt' >"$root/list"
+    equal "${#_asd_paths[@]}" 5
     # Unquoted -is *.md expands to filenames; isolate the extension.
     asd -is *.md >"$root/list"
     equal "${#_asd_paths[@]}" 4

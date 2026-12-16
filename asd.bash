@@ -37,7 +37,8 @@ Listing options
                  columns using the whole terminal width.
   -is PATTERN    Show only entries whose name matches PATTERN, e.g.
                  -is '*.md' (quote it), -is .md, or -is md. Repeat to
-                 isolate several types. Matching is case-insensitive.
+                 isolate several types, or pass a comma list:
+                 -is '*.md,*.py'. Matching is case-insensitive.
   -df 0|1        Hide or show files. This setting persists across sessions.
   -dd 0|1        Hide or show directories. This setting persists across sessions.
   -sort MODE     Change the sort order for this listing.
@@ -184,13 +185,22 @@ _asd_du_bytes() {
 # glob characters ('README.md') matches that exact name. Repeat -is to
 # isolate several types. Patterns live in the caller's isolate_patterns.
 _asd_isolate_add() {
-    local pattern=${1,,}
-    case $pattern in
-        *[*?[]*) isolate_patterns+=("$pattern") ;;
-        .*) isolate_patterns+=("*$pattern") ;;
-        *.*) isolate_patterns+=("$pattern") ;;
-        *) isolate_patterns+=("$pattern" "*.$pattern") ;;
-    esac
+    local raw=${1,,} pattern added=0
+    local -a parts=()
+    IFS=, read -r -a parts <<< "$raw"
+    for pattern in "${parts[@]}"; do
+        pattern=${pattern#"${pattern%%[![:blank:]]*}"}
+        pattern=${pattern%"${pattern##*[![:blank:]]}"}
+        if [[ -z $pattern ]]; then continue; fi
+        case $pattern in
+            *[*?[]*) isolate_patterns+=("$pattern") ;;
+            .*) isolate_patterns+=("*$pattern") ;;
+            *.*) isolate_patterns+=("$pattern") ;;
+            *) isolate_patterns+=("$pattern" "*.$pattern") ;;
+        esac
+        added=1
+    done
+    (( added ))
 }
 
 _asd_isolate_match() {
@@ -722,7 +732,10 @@ asd() {
                     while (( $# )) && [[ -e $1 && ${1,,} == *."${ext,,}" ]]; do shift; done
                     continue
                 fi
-                _asd_isolate_add "$pattern"
+                if ! _asd_isolate_add "$pattern"; then
+                    printf 'asd: -is expects a pattern, e.g. -is %s\n' "'*.md,*.py'" >&2
+                    return 2
+                fi
                 shift 2
                 continue ;;
             -c) copy_mode=1 ;;

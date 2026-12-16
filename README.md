@@ -172,7 +172,8 @@ even with `-d` and follow the same hidden-entry visibility as the listing.
 
 `-is PATTERN` isolates entries whose name matches a glob (`-is '*.md'`,
 `-is .md` and `-is md` are equivalent), keeping the folders that lead to
-them in a tree; repeat it to isolate several types.
+them in a tree; repeat it or pass a comma list (`-is '*.md,*.py'`)
+to isolate several types.
 
 `-xf` excludes file names by regex, `-xd` excludes directory names by
 glob, and `-xdr` excludes directory names by regex. Quote patterns and
@@ -414,6 +415,7 @@ translated between `/c/...` and `/mnt/c/...` path forms automatically.
 asd -a                 # include hidden entries this time
 asd -f                 # full names, ls-style columns
 asd -is '*.md'         # show only Markdown entries (also -is md)
+asd -is '*.md,*.py'    # isolate several types at once
 asd -df 0              # hide files; saved across sessions
 asd -dd 0              # hide directories; saved across sessions
 asd -df 1 -dd 1        # restore both

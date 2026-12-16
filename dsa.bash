@@ -26,7 +26,8 @@ Listing options
   -is PATTERN    Show only entries whose name matches PATTERN, e.g.
                  -is '*.md' (quote it), -is .md, or -is md, plus the
                  folders leading to them. Repeat to isolate several
-                 types. Matching is case-insensitive.
+                 types, or pass a comma list: -is '*.md,*.py'.
+                 Matching is case-insensitive.
   -s             Show file sizes and recursive folder sizes.
   --lines        Show file newline counts as L<number>, like wc -l.
   -h, --help     Show this help.
@@ -192,13 +193,22 @@ _dsa_json_string() {
 # glob characters ('README.md') matches that exact name. Repeat -is to
 # isolate several types. Patterns live in the caller's isolate_patterns.
 _dsa_isolate_add() {
-    local pattern=${1,,}
-    case $pattern in
-        *[*?[]*) isolate_patterns+=("$pattern") ;;
-        .*) isolate_patterns+=("*$pattern") ;;
-        *.*) isolate_patterns+=("$pattern") ;;
-        *) isolate_patterns+=("$pattern" "*.$pattern") ;;
-    esac
+    local raw=${1,,} pattern added=0
+    local -a parts=()
+    IFS=, read -r -a parts <<< "$raw"
+    for pattern in "${parts[@]}"; do
+        pattern=${pattern#"${pattern%%[![:blank:]]*}"}
+        pattern=${pattern%"${pattern##*[![:blank:]]}"}
+        if [[ -z $pattern ]]; then continue; fi
+        case $pattern in
+            *[*?[]*) isolate_patterns+=("$pattern") ;;
+            .*) isolate_patterns+=("*$pattern") ;;
+            *.*) isolate_patterns+=("$pattern") ;;
+            *) isolate_patterns+=("$pattern" "*.$pattern") ;;
+        esac
+        added=1
+    done
+    (( added ))
 }
 
 _dsa_isolate_match() {
@@ -486,7 +496,10 @@ _dsa_list() (
                         while (( $# )) && [[ -e $1 && ${1,,} == *."${ext,,}" ]]; do shift; done
                         continue
                     fi
-                    _dsa_isolate_add "$pattern"
+                    if ! _dsa_isolate_add "$pattern"; then
+                        printf 'dsa: -is expects a pattern, e.g. -is %s\n' "'*.md,*.py'" >&2
+                        return 2
+                    fi
                     shift 2
                     continue ;;
                 -xf|-xd|-xdr)
