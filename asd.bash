@@ -24,6 +24,8 @@ Navigation
   INDEX          Enter the directory or open the file at that number.
                  Uses the latest numbered listing from asd, dsa -i, or pp ls.
   -              Return to the previous directory in asd history.
+  $aINDEX        Path of entry INDEX from the latest listing, usable by
+                 any command: rm "$a3" (quote it; names may have spaces).
   -- DIRECTORY   Treat DIRECTORY as a literal path, even if it looks like
                  an index or an option.
 
@@ -143,6 +145,25 @@ _asd_load_colors() {
                 fi ;;
         esac
     done < "$config"
+}
+
+
+# Publish the latest listing as $a1, $a2, ... so any command can use an
+# entry by number, e.g. rm "$a3". Bash cannot set the caller's $3, and
+# variable names cannot start with a digit, hence the a. Variables past
+# the end of a shorter new listing are unset, so a stale $a5 can never
+# point at an entry from a previous listing. Each component carries its
+# own copy because components update independently.
+_asd_publish_index_vars() {
+    local i count=$((${#_asd_paths[@]} - 1))
+    if (( count < 0 )); then count=0; fi
+    for ((i = count + 1; i <= ${_asd_index_var_count:-0}; i++)); do
+        unset "a$i" 2>/dev/null || :
+    done
+    for ((i = 1; i <= count; i++)); do
+        declare -g "a$i=${_asd_paths[i]}" 2>/dev/null || :
+    done
+    declare -g _asd_index_var_count=$count
 }
 
 _asd_du_bytes() {
@@ -542,6 +563,7 @@ asd() {
     _asd_index_source=asd
     base=${PWD%/}
     for entry in "${entries[@]}"; do _asd_paths+=("$base/$entry"); done
+    _asd_publish_index_vars
     if (( show_size || show_lines )); then
         _powerpath_measure measurements "$show_size" "$show_lines" "${_asd_paths[@]:1}"
     fi

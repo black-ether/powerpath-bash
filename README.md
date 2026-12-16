@@ -129,6 +129,23 @@ Run these commands directly in the same shell. An `asd` listing,
 leaves them in place. `pp rename` and `pp remove` use the numbers from
 the last bookmark listing.
 
+Each listing also publishes its paths as `$a1`, `$a2`, … (Bash cannot set
+the caller's `$1`, `$2`, … the way PowerShell does), so any command can
+use an entry by number:
+
+```bash
+asd
+rm "$a3"
+mv "$a3" ~/archive/
+cp -r "$a13" ./backup/
+```
+
+Quote the variable, as shown, so names with spaces stay one path. A new
+listing overwrites the variables, and ones past the end of a shorter
+listing are unset — a stale `$a5` never points at a previous listing's
+entry. `pp remove INDEX` likewise unsets `$aINDEX`. Note that listing
+overwrites any `a1`, `a2`, … variables of your own.
+
 ## Directory tree
 
 ```bash
@@ -431,6 +448,7 @@ bash tests/display.bash
 bash tests/dsa.bash
 bash tests/pp.bash
 bash tests/colors.bash
+bash tests/index-vars.bash
 bash tests/install.bash
 bash tests/updates.bash
 ```

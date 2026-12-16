@@ -18,7 +18,8 @@ Listing options
   -l LEVEL       Descend LEVEL levels below the immediate entries.
                  The default, 0, lists only immediate entries.
   -i             Number entries in display order. In the same shell, use
-                 asd INDEX to open an entry or pp add -i INDEX to bookmark it.
+                 asd INDEX to open an entry, pp add -i INDEX to bookmark
+                 it, or $aINDEX as its path in any command: rm "$a3".
   -j             Output a JSON array instead of a tree. Combine with -i
                  to include an Index field and share the numbered paths.
   -f             Show immediate folder counts as [files/directories | F/D].
@@ -144,6 +145,25 @@ _dsa_load_colors() {
                 fi ;;
         esac
     done < "$config"
+}
+
+
+# Publish the latest listing as $a1, $a2, ... so any command can use an
+# entry by number, e.g. rm "$a3". Bash cannot set the caller's $3, and
+# variable names cannot start with a digit, hence the a. Variables past
+# the end of a shorter new listing are unset, so a stale $a5 can never
+# point at an entry from a previous listing. Each component carries its
+# own copy because components update independently.
+_dsa_publish_index_vars() {
+    local i count=$((${#_asd_paths[@]} - 1))
+    if (( count < 0 )); then count=0; fi
+    for ((i = count + 1; i <= ${_asd_index_var_count:-0}; i++)); do
+        unset "a$i" 2>/dev/null || :
+    done
+    for ((i = 1; i <= count; i++)); do
+        declare -g "a$i=${_asd_paths[i]}" 2>/dev/null || :
+    done
+    declare -g _asd_index_var_count=$count
 }
 
 _dsa_json_string() {
@@ -496,6 +516,7 @@ dsa() {
     if (( ${#records[@]} )); then
         _asd_paths=("${records[@]}")
         _asd_index_source=dsa
+        _dsa_publish_index_vars
     fi
 }
 

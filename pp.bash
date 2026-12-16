@@ -23,6 +23,7 @@ _pp_usage() {
         '       pp remove INDEX | pp rename INDEX NEW_NAME' \
         '       pp --update    Update and reload pp from the latest release.' \
         'Use asd INDEX to open a bookmark from the latest pp ls.' \
+        'After pp ls, $aINDEX is that bookmark path for any command: rm "$a3".' \
         'Bookmark color: ~/.config/powerpath-bash/colors.conf (bookmark=bold green).' \
         'Set NO_COLOR=1 for plain terminal output.'
 }
@@ -109,6 +110,25 @@ _pp_load_colors() {
                 fi ;;
         esac
     done < "$config"
+}
+
+
+# Publish the latest listing as $a1, $a2, ... so any command can use an
+# entry by number, e.g. rm "$a3". Bash cannot set the caller's $3, and
+# variable names cannot start with a digit, hence the a. Variables past
+# the end of a shorter new listing are unset, so a stale $a5 can never
+# point at an entry from a previous listing. Each component carries its
+# own copy because components update independently.
+_pp_publish_index_vars() {
+    local i count=$((${#_asd_paths[@]} - 1))
+    if (( count < 0 )); then count=0; fi
+    for ((i = count + 1; i <= ${_asd_index_var_count:-0}; i++)); do
+        unset "a$i" 2>/dev/null || :
+    done
+    for ((i = 1; i <= count; i++)); do
+        declare -g "a$i=${_asd_paths[i]}" 2>/dev/null || :
+    done
+    declare -g _asd_index_var_count=$count
 }
 
 _pp_command_name() {
@@ -1201,6 +1221,7 @@ _pp_list() {
     _pp_list_db=$db
     _asd_paths=("${paths[@]}")
     _asd_index_source=pp
+    _pp_publish_index_vars
 }
 
 pp() {
@@ -1271,7 +1292,10 @@ pp() {
             _pp_listing[offset+1]=$new_name
         else
             _pp_listing[offset]=''
-            if [[ ${_asd_index_source-} == pp ]]; then _asd_paths[index]=''; fi
+            if [[ ${_asd_index_source-} == pp ]]; then
+                _asd_paths[index]=''
+                unset "a$index"
+            fi
         fi
         return 0
     fi
