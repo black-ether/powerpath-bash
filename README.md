@@ -55,9 +55,36 @@ creates `~/.bash_profile`. No admin access is needed.
 
 Requires Bash 4.4 or newer and GNU coreutils. The Rust metrics helper is optional.
 
-`asd` and `dsa` use green file names and bold green directory names in the
-terminal. `pp ls` uses bold bookmark names and gray paths. Set `NO_COLOR=1`
-to disable colors.
+## Colors
+
+File, folder and bookmark name colors are shared by all three commands
+through one config file, `$XDG_CONFIG_HOME/powerpath-bash/colors.conf`, or
+`~/.config/powerpath-bash/colors.conf` when no absolute XDG config path is
+set. The installer creates it with the defaults if it does not exist yet
+and never overwrites it; uninstalling leaves it in place.
+
+```ini
+# One setting per line. These are the defaults.
+file=green
+folder=bold green
+bookmark=bold green
+```
+
+`file` and `folder` color the names in `asd` and `dsa` listings (including
+the `dsa` root folder); `bookmark` colors bookmark names in `pp ls`. A
+value combines styles — `bold`, `dim`, `italic`, `underline` — with a
+color: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`,
+`white`, or a `bright-` variant such as `bright-blue` (`gray` is
+`bright-black`). For example, `folder=bold bright-blue` and
+`file=dim white`. Use `none` (or an empty value) for no color, or raw ANSI
+codes such as `folder=1;34` or `file=38;5;196` for 256-color terminals.
+Names are case-insensitive, `#` starts a comment, and invalid lines are
+ignored, keeping the default for that setting. Changes apply to the next
+listing; no reload is needed.
+
+Set `NO_COLOR=1` to disable colors entirely. Redirected and JSON output is
+always plain, and `pp ls --color` keeps its alternating row colors instead
+of the `bookmark` color.
 
 ## Command help
 
@@ -208,7 +235,8 @@ the same group with a custom name updates its label.
 
 `pp ls --color` uses alternating row colors like PowerShell's color mode 2.
 `pp ls` aligns the index, name, and path, with a Size column when you use
-`-s`. In the terminal, names are bold and paths are gray. Paths under your
+`-s`. In the terminal, names use the `bookmark` color (bold green by
+default, see Colors) and paths are gray. Paths under your
 home directory use `~`, and narrow terminals shorten long paths in the middle.
 Piped and redirected output shows the untruncated table in plain text.
 
@@ -402,5 +430,7 @@ bash tests/asd.bash
 bash tests/display.bash
 bash tests/dsa.bash
 bash tests/pp.bash
+bash tests/colors.bash
 bash tests/install.bash
+bash tests/updates.bash
 ```

@@ -157,7 +157,19 @@ for profile in "${profiles[@]}"; do
     render_profile "$profile" > "$tmp"
 done
 
+# Shared color config for asd, dsa and pp. Created once with the defaults;
+# an existing file is the user's and is never overwritten or removed.
+colors_file=
+if (( ! uninstall )); then
+    config_home=${XDG_CONFIG_HOME-}
+    if [[ $config_home != /* ]]; then config_home=$HOME/.config; fi
+    colors_file=${config_home%/}/powerpath-bash/colors.conf
+fi
+
 if (( dry_run )); then
+    if [[ -n $colors_file && ! -e $colors_file && ! -L $colors_file ]]; then
+        printf 'Create color config: %s\n' "$colors_file"
+    fi
     printf 'Dry run: no files changed.\n'
     exit 0
 fi
@@ -170,6 +182,29 @@ for i in "${!temps[@]}"; do
         printf 'Updated: %s\n' "$profile"
     fi
 done
+
+if [[ -n $colors_file && ! -e $colors_file && ! -L $colors_file ]]; then
+    mkdir -p -- "${colors_file%/*}" || die "could not create ${colors_file%/*}"
+    colors_tmp=$(umask 077; mktemp "$colors_file.XXXXXX") ||
+        die "could not create $colors_file"
+    temps+=("$colors_tmp")
+    cat > "$colors_tmp" <<'COLORS'
+# PowerPath Bash colors, shared by asd, dsa and pp.
+# One setting per line: file, folder and bookmark names.
+# Values combine styles (bold, dim, italic, underline) with a color:
+# black, red, green, yellow, blue, magenta, cyan, white, or a bright-
+# variant such as bright-blue. Use none for no color, or raw ANSI codes
+# such as 1;34. Invalid lines are ignored. NO_COLOR=1 disables colors.
+file=green
+folder=bold green
+bookmark=bold green
+COLORS
+    # Link instead of move so a file created meanwhile is never replaced.
+    if ln -- "$colors_tmp" "$colors_file" 2>/dev/null; then
+        printf 'Created color config: %s\n' "$colors_file"
+    fi
+    rm -f -- "$colors_tmp"
+fi
 
 if (( uninstall )); then
     printf 'Installer-managed hooks removed. Manual startup entries were left alone.\n'

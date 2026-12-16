@@ -14,7 +14,7 @@ run() {
     shift
     count=$((count + 1))
     local HOME=$sandbox/"home $count's"
-    export HOME
+    export HOME XDG_CONFIG_HOME=$HOME/.config
     mkdir "$HOME"
     (unset BASH_ENV ENV; "$@")
     printf 'ok %d - %s\n' "$count" "$label"
@@ -35,6 +35,10 @@ both_load() {
 }
 installs_in_blank_home() {
     bash "$installer" | grep -q 'Open a new Bash window'
+    local colors=$HOME/.config/powerpath-bash/colors.conf
+    grep -qx 'file=green' "$colors" || fail 'installer did not create colors.conf defaults'
+    grep -qx 'folder=bold green' "$colors" || fail 'colors.conf missing folder default'
+    grep -qx 'bookmark=bold green' "$colors" || fail 'colors.conf missing bookmark default'
     both_load
     # Compare canonical forms: on Git Bash, $sandbox (/tmp/...) and
     # pwd -P (/c/Users/.../Temp/...) name the same directory differently.
@@ -47,11 +51,14 @@ keeps_existing_rc() {
     printf 'export PP_ASD_RC_SENTINEL=works\n' > "$HOME/.bashrc"
     printf '[ ! -r "$HOME/.bashrc" ] || . "$HOME/.bashrc"\nexport PP_LOGIN_SENTINEL=works\n' > "$HOME/.bash_profile"
     bash "$installer" >/dev/null
+    printf 'folder=bold blue\n' > "$HOME/.config/powerpath-bash/colors.conf"
     cp "$HOME/.bashrc" "$sandbox/rc"
     cp "$HOME/.bash_profile" "$sandbox/profile"
     bash "$installer" >/dev/null
     cmp -s "$HOME/.bashrc" "$sandbox/rc" || fail 'rerun changed .bashrc'
     cmp -s "$HOME/.bash_profile" "$sandbox/profile" || fail 'rerun changed .bash_profile'
+    [[ $(cat "$HOME/.config/powerpath-bash/colors.conf") == 'folder=bold blue' ]] ||
+        fail 'rerun overwrote colors.conf'
     [[ $(grep -Fxc "$start" "$HOME/.bashrc") == 1 ]] || fail 'more than one managed hook'
     both_load
     [[ $(fresh_bash -lic 'printf "%s/%s" "$PP_ASD_RC_SENTINEL" "$PP_LOGIN_SENTINEL"') == works/works ]] ||
@@ -72,6 +79,7 @@ uses_active_login_file() {
 dry_run_only() {
     bash "$installer" --dry-run >/dev/null
     [[ ! -e $HOME/.bashrc && ! -e $HOME/.bash_profile ]] || fail 'dry run created profiles'
+    [[ ! -e $HOME/.config/powerpath-bash/colors.conf ]] || fail 'dry run created colors.conf'
     bash "$installer" >/dev/null
     cp "$HOME/.bashrc" "$sandbox/dry-snapshot"
     bash "$installer" --uninstall --dry-run >/dev/null
@@ -88,6 +96,7 @@ removes_only_our_hook() {
     bash "$installer" >/dev/null
     bash "$installer" --uninstall >/dev/null
     bash "$installer" --uninstall >/dev/null
+    [[ -f $HOME/.config/powerpath-bash/colors.conf ]] || fail 'uninstall removed colors.conf'
     cmp -s "$HOME/.bashrc" "$sandbox/before-rc" || fail 'uninstall altered original .bashrc bytes'
     cmp -s "$HOME/.profile" "$sandbox/before-profile" || fail 'uninstall altered original .profile'
     [[ $(stat -c '%a' "$HOME/.bashrc") == "$original_mode" ]] || fail 'uninstall changed permissions'

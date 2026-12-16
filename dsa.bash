@@ -58,8 +58,92 @@ Examples
   dsa -j -l 1 -xdr '^cache-[0-9]+$'
 
 Set NO_COLOR=1 for plain terminal output. JSON and redirected output
-are plain automatically.
+are plain automatically. File and folder colors come from
+~/.config/powerpath-bash/colors.conf (file=green, folder=bold green);
+see the README Colors section.
 HELP
+}
+
+# File, folder and bookmark colors are shared by asd, dsa and pp through
+# ${XDG_CONFIG_HOME:-~/.config}/powerpath-bash/colors.conf, for example:
+#   file=green
+#   folder=bold green
+#   bookmark=bold green
+# Each component carries its own copy of this loader because components
+# update independently. Invalid lines are ignored, keeping the default.
+_dsa_color_style() {
+    local value=${1,,} word code codes=
+    local -a words=()
+    value=${value//,/ }
+    read -r -a words <<< "$value"
+    for word in "${words[@]}"; do
+        case $word in
+            bold) code=1 ;;
+            dim) code=2 ;;
+            italic) code=3 ;;
+            underline) code=4 ;;
+            black) code=30 ;;
+            red) code=31 ;;
+            green) code=32 ;;
+            yellow) code=33 ;;
+            blue) code=34 ;;
+            magenta) code=35 ;;
+            cyan) code=36 ;;
+            white) code=37 ;;
+            bright-black|gray|grey) code=90 ;;
+            bright-red) code=91 ;;
+            bright-green) code=92 ;;
+            bright-yellow) code=93 ;;
+            bright-blue) code=94 ;;
+            bright-magenta) code=95 ;;
+            bright-cyan) code=96 ;;
+            bright-white) code=97 ;;
+            none|default) continue ;;
+            [0-9]*)
+                [[ $word =~ ^[0-9]+(;[0-9]+)*$ ]] || return 1
+                code=$word ;;
+            *) return 1 ;;
+        esac
+        codes+=${codes:+;}$code
+    done
+    if [[ -n $codes ]]; then
+        printf -v "$2" $'\e[%sm' "$codes"
+    else
+        printf -v "$2" '%s' ''
+    fi
+}
+
+# Assigns the caller's color variables (Bash dynamic scoping) from
+# colors.conf. A missing or unreadable file leaves the defaults alone.
+_dsa_load_colors() {
+    local config line key value style
+    if [[ ${XDG_CONFIG_HOME-} == /* ]]; then
+        config=${XDG_CONFIG_HOME%/}/powerpath-bash/colors.conf
+    elif [[ ${HOME-} == /* ]]; then
+        config=${HOME%/}/.config/powerpath-bash/colors.conf
+    else
+        return 0
+    fi
+    [[ -f $config && -r $config ]] || return 0
+    while IFS= read -r line || [[ -n $line ]]; do
+        line=${line%$'\r'}
+        line=${line#$'\xef\xbb\xbf'}
+        line=${line#"${line%%[![:space:]]*}"}
+        case $line in ''|'#'*|*=*) ;; *) continue ;; esac
+        key=${line%%=*}
+        value=${line#*=}
+        value=${value%%#*}
+        key=${key%"${key##*[![:space:]]}"}
+        key=${key,,}
+        value=${value#"${value%%[![:space:]]*}"}
+        value=${value%"${value##*[![:space:]]}"}
+        case $key in
+            file|folder)
+                if _dsa_color_style "$value" style; then
+                    printf -v "${key}_color" '%s' "$style"
+                fi ;;
+        esac
+    done < "$config"
 }
 
 _dsa_json_string() {
@@ -376,6 +460,7 @@ _dsa_list() (
         if [[ -t 1 && ${TERM-} != dumb && -z ${NO_COLOR-} ]]; then
             file_color=$'\e[32m'
             folder_color=$'\e[1;32m'
+            _dsa_load_colors
             gray=$'\e[90m'
             reset=$'\e[0m'
         fi
