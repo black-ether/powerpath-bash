@@ -308,7 +308,14 @@ pp run -g work git-status
 Quote the Bash code so the current shell passes it through as written.
 `pp run` runs the saved code in a child Bash process, starting in your
 current directory. Extra arguments are available as `$1`, `$2`, and so on.
-`pp` returns the command's exit status. Saving the same name replaces
+`pp` returns the command's exit status. `pp run --source NAME` instead
+runs the code in your current shell, so `export` and `cd` persist —
+the form for environment snippets such as proxy settings:
+
+```bash
+pp add -N setp -c 'export HTTP_PROXY=http://127.0.0.1:9910 HTTPS_PROXY=http://127.0.0.1:9910 NO_PROXY=localhost,127.0.0.1'
+pp run --source setp
+``` Saving the same name replaces
 its code within that group. Commands saved without `-g` use the default
 group. Command bookmarks live in `bookmarks.commands` beside the path
 bookmark store, with named groups under `bookmarks.commands/.groups/`.

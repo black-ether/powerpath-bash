@@ -82,6 +82,12 @@ pp add -N hello -c 'printf "%s\n" replaced'
 [[ $(pp run hello) == replaced ]] || fail 'saving an existing name did not replace the command'
 pp add -g work -N hello -c 'printf "work %s\n" "$1"'
 pp add -g personal -N hello -c 'printf "%s\n" personal'
+pp add -N setproxy -c 'export PP_TEST_PROXY=http://127.0.0.1:9910'
+pp run setproxy
+[[ -z ${PP_TEST_PROXY-} ]] || fail 'pp run leaked exports into the current shell'
+pp run --source setproxy
+[[ $PP_TEST_PROXY == http://127.0.0.1:9910 ]] || fail 'pp run --source did not export into the current shell'
+unset PP_TEST_PROXY
 [[ $(pp commands -g work) == hello ]] || fail 'could not list a command group'
 [[ $(pp run -g work hello 'two words') == 'work two words' ]] || fail 'could not run a grouped command'
 [[ $(pp run -g personal hello) == personal ]] || fail 'same name collided across groups'

@@ -17,7 +17,7 @@ _pp_usage() {
         '       pp add [-g GROUP] -i INDEX [-N NAME]' \
         '       pp add [-g GROUP] INDEX NAME    (same as -i INDEX -N NAME)' \
         '       pp add [-g GROUP] -N NAME -c BASH_COMMAND' \
-        '       pp commands [-g GROUP] | pp run [-g GROUP] NAME [ARG ...]' \
+        '       pp commands [-g GROUP] | pp run [--source] [-g GROUP] NAME [ARG ...]' \
         '       pp task list [--json] | pp task run [--json] NAME [ARG ...]' \
         '       pp ls [-g GROUP] [-s] [--color] | pp ls -a' \
         '       pp remove INDEX | pp rename INDEX NEW_NAME' \
@@ -1259,7 +1259,7 @@ pp() {
         return 1
     fi
     local action=${1:-ls} group=default name= new_name= path= db index offset arg path_index= command_text=
-    local all=0 sizes=0 color=0 grouped=0 named=0 explicit_path=0
+    local all=0 sizes=0 color=0 grouped=0 named=0 explicit_path=0 source_run=0
     local -a args=() records=()
     if (( $# )); then shift; fi
     case $action in
@@ -1275,10 +1275,20 @@ pp() {
         db=$_pp_checkout_store
     fi
 
-    if [[ $action == commands || $action == run ]] && [[ ${1-} == -g ]]; then
-        _pp_command_name "${2-}" 'group names' || return
-        group=$2
-        shift 2
+    if [[ $action == commands || $action == run ]]; then
+        while (( $# )); do
+            case $1 in
+                -g)
+                    _pp_command_name "${2-}" 'group names' || return
+                    group=$2
+                    shift 2 ;;
+                --source)
+                    if [[ $action != run ]]; then _pp_usage >&2; return 2; fi
+                    source_run=1
+                    shift ;;
+                *) break ;;
+            esac
+        done
     fi
     case $action in
         commands)
@@ -1294,6 +1304,13 @@ pp() {
                 return 1
             fi
             shift
+            if (( source_run )); then
+                # Run in this shell, so exports and cd persist --
+                # the PowerShell pp run behaviour for snippets
+                # like setting proxy environment variables.
+                source "$path" "$@"
+                return
+            fi
             command bash -- "$path" "$@"
             return ;;
     esac
