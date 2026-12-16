@@ -246,6 +246,21 @@ STAT
         fail "loop fallback caused $stat_calls stat calls"
     verify_index
 }
+isolate_type() {
+    touch a.md B.MD c.txt
+    mkdir docs.md
+    asd -is '*.md' >"$root/list"
+    equal "${#_asd_paths[@]}" 4
+    verify_index
+    asd -is md >"$root/list"
+    equal "${#_asd_paths[@]}" 4
+    asd -is '*.md' -is '*.txt' >"$root/list"
+    equal "${#_asd_paths[@]}" 5
+    # Unquoted -is *.md expands to filenames; isolate the extension.
+    asd -is *.md >"$root/list"
+    equal "${#_asd_paths[@]}" 4
+    if asd -is 2>/dev/null; then fail '-is without pattern succeeded'; fi
+}
 invalid_flags_do_not_move() {
     local before=$PWD
     mkdir dir
@@ -264,5 +279,6 @@ run 'Git Bash delegates an exact Windows path to the native opener (mocked)' win
 run 'plain listings avoid recursive sizing; -s and -sort s opt in' sizes_opt_in
 run 'creation-time sort reports unknown timestamps and puts them last' creation_unknown_last
 run 'large timestamp listing uses find, falls back on symlink loops' timestamp_batching
+run '-is isolates a file type, quoted or shell-expanded' isolate_type
 run 'invalid options leave the working directory unchanged' invalid_flags_do_not_move
 printf '1..%d\n' "$count"

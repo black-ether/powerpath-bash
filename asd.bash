@@ -35,6 +35,9 @@ Listing options
   -a             Include dot-prefixed entries for this listing.
   -f, --full     Show full names, arranged in ls-style variable-width
                  columns using the whole terminal width.
+  -is PATTERN    Show only entries whose name matches PATTERN, e.g.
+                 -is '*.md' (quote it), -is .md, or -is md. Repeat to
+                 isolate several types. Matching is case-insensitive.
   -df 0|1        Hide or show files. This setting persists across sessions.
   -dd 0|1        Hide or show directories. This setting persists across sessions.
   -sort MODE     Change the sort order for this listing.
@@ -58,6 +61,7 @@ Examples
   asd -- 3
   asd -a -sort n ./project
   asd -f
+  asd -is '*.md'
   asd -s --lines
   asd -df 1 -dd 1
 
@@ -173,6 +177,28 @@ _asd_du_bytes() {
     local raw
     raw=$(command du -sb -- "$1") || return 1
     printf '%s' "${raw%%$'\t'*}"
+}
+
+# -is PATTERN isolates entries whose name matches a glob, case-insensitively:
+# '*.md', '.md' and 'md' all mean Markdown files. A dotted word without
+# glob characters ('README.md') matches that exact name. Repeat -is to
+# isolate several types. Patterns live in the caller's isolate_patterns.
+_asd_isolate_add() {
+    local pattern=${1,,}
+    case $pattern in
+        *[*?[]*) isolate_patterns+=("$pattern") ;;
+        .*) isolate_patterns+=("*$pattern") ;;
+        *.*) isolate_patterns+=("$pattern") ;;
+        *) isolate_patterns+=("$pattern" "*.$pattern") ;;
+    esac
+}
+
+_asd_isolate_match() {
+    local name=${1,,} pattern
+    for pattern in "${isolate_patterns[@]}"; do
+        if [[ $name == $pattern ]]; then return 0; fi
+    done
+    return 1
 }
 
 # Split newline-framed output into an array without mapfile: reading a
@@ -664,12 +690,12 @@ asd() {
         return 1
     fi
     local target=. destination index previous=$PWD action=move have_target=0 literal=0
-    local entry suffix base end i history_count size= key value config= cell width=
+    local entry suffix base end i history_count size= key value config= cell width= pattern ext
     local bytes lines metrics_label metrics_module file_color= folder_color= gray= reset= entry_color
     local terminal=0 columns=1 slot=0 index_width index_color= display_name name_limit name_width folder_count=0
     local show_hidden=0 show_size=0 show_lines=0 copy_mode=0 full=0 sort_mode=dmd files=1 dirs=1 files_option= dirs_option=
     local CDPATH=
-    local -a entries=() records=() cells=() cell_lengths=() measurements=()
+    local -a entries=() records=() cells=() cell_lengths=() measurements=() isolate_patterns=() filtered=()
 
     while (( $# )); do
         case $1 in
@@ -680,6 +706,25 @@ asd() {
             -h|--help) _asd_help; return ;;
             -a) show_hidden=1 ;;
             -f|--full) full=1 ;;
+            -is)
+                if [[ -z ${2-} ]]; then
+                    printf 'asd: -is expects a pattern, e.g. -is %s\n' "'*.md'" >&2
+                    return 2
+                fi
+                pattern=$2
+                ext=${pattern##*.}
+                if [[ $pattern != *[*?[]* && $pattern == *.* && -e $pattern &&
+                      -n ${3-} && -e ${3-} && ${3,,} == *."${ext,,}" ]]; then
+                    # Unquoted -is *.md: the shell expanded the glob into
+                    # filenames. Isolate that extension and consume them.
+                    isolate_patterns+=("*.${ext,,}")
+                    shift 2
+                    while (( $# )) && [[ -e $1 && ${1,,} == *."${ext,,}" ]]; do shift; done
+                    continue
+                fi
+                _asd_isolate_add "$pattern"
+                shift 2
+                continue ;;
             -c) copy_mode=1 ;;
             -s) show_size=1 ;;
             --lines) show_lines=1 ;;
@@ -784,6 +829,13 @@ asd() {
     fi
     size=${records[0]}
     entries=("${records[@]:1:end-1}")
+    if (( ${#isolate_patterns[@]} )); then
+        filtered=()
+        for entry in "${entries[@]}"; do
+            if _asd_isolate_match "$entry"; then filtered+=("$entry"); fi
+        done
+        entries=("${filtered[@]}")
+    fi
     if [[ -n $files_option || -n $dirs_option ]]; then
         if [[ -z $config ]] || ! _asd_save_filters "$config" "$files" "$dirs"; then
             printf 'asd: could not save display filters: %q\n' "$config" >&2; return 1

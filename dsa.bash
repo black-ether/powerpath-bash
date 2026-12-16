@@ -23,6 +23,10 @@ Listing options
   -j             Output a JSON array instead of a tree. Combine with -i
                  to include an Index field and share the numbered paths.
   -f             Show immediate folder counts as [files/directories | F/D].
+  -is PATTERN    Show only entries whose name matches PATTERN, e.g.
+                 -is '*.md' (quote it), -is .md, or -is md, plus the
+                 folders leading to them. Repeat to isolate several
+                 types. Matching is case-insensitive.
   -s             Show file sizes and recursive folder sizes.
   --lines        Show file newline counts as L<number>, like wc -l.
   -h, --help     Show this help.
@@ -54,6 +58,7 @@ Exclusions
 
 Examples
   dsa -a -d -l 2 -f
+  dsa -l 2 -is '*.md'
   dsa -i -sp df,nd ./project
   dsa -s --lines -xf '\.log$' -xd 'node_modules' ./project
   dsa -j -l 1 -xdr '^cache-[0-9]+$'
@@ -182,6 +187,72 @@ _dsa_json_string() {
 }
 
 # Sort positions so paths with tabs or newlines never enter the sort fields.
+# -is PATTERN isolates entries whose name matches a glob, case-insensitively:
+# '*.md', '.md' and 'md' all mean Markdown files. A dotted word without
+# glob characters ('README.md') matches that exact name. Repeat -is to
+# isolate several types. Patterns live in the caller's isolate_patterns.
+_dsa_isolate_add() {
+    local pattern=${1,,}
+    case $pattern in
+        *[*?[]*) isolate_patterns+=("$pattern") ;;
+        .*) isolate_patterns+=("*$pattern") ;;
+        *.*) isolate_patterns+=("$pattern") ;;
+        *) isolate_patterns+=("$pattern" "*.$pattern") ;;
+    esac
+}
+
+_dsa_isolate_match() {
+    local name=${1,,} pattern
+    for pattern in "${isolate_patterns[@]}"; do
+        if [[ $name == $pattern ]]; then return 0; fi
+    done
+    return 1
+}
+
+# True when a directory subtree (within the levels the tree will show)
+# contains an entry matching an -is pattern, so ancestor folders of
+# isolated entries stay visible. Uses the caller's exclusion arrays,
+# directories_only and isolate_cache (Bash dynamic scoping).
+_dsa_isolate_has_match() {
+    local directory=$1 depth=$2 entry name pattern
+    local key="$depth:${#directory}:$directory"
+    if [[ -v isolate_cache[$key] ]]; then return "${isolate_cache[$key]}"; fi
+    if (( depth <= 0 )); then
+        isolate_cache[$key]=1
+        return 1
+    fi
+    for entry in "$directory"/*; do
+        name=${entry##*/}
+        if [[ -d $entry ]]; then
+            for pattern in "${excluded_dir_globs[@]}"; do
+                if [[ $name == $pattern ]]; then continue 2; fi
+            done
+            for pattern in "${excluded_dir_regexes[@]}"; do
+                if [[ $name =~ $pattern ]]; then continue 2; fi
+            done
+            if _dsa_isolate_match "$name"; then
+                isolate_cache[$key]=0
+                return 0
+            fi
+            if [[ ! -L $entry ]] && _dsa_isolate_has_match "$entry" "$((depth - 1))"; then
+                isolate_cache[$key]=0
+                return 0
+            fi
+        else
+            if (( directories_only )); then continue; fi
+            for pattern in "${excluded_file_regexes[@]}"; do
+                if [[ $name =~ $pattern ]]; then continue 2; fi
+            done
+            if _dsa_isolate_match "$name"; then
+                isolate_cache[$key]=0
+                return 0
+            fi
+        fi
+    done
+    isolate_cache[$key]=1
+    return 1
+}
+
 _dsa_sort_positions() {
     local position entry name key value record field modified accessed created times
     local -a options=()
@@ -244,11 +315,19 @@ _dsa_tree() {
             for pattern in "${excluded_dir_regexes[@]}"; do
                 if [[ $name =~ $pattern ]]; then continue 2; fi
             done
+            if (( ${#isolate_patterns[@]} )) && ! _dsa_isolate_match "$name"; then
+                if [[ -L $entry ]] || ! _dsa_isolate_has_match "$entry" "$depth"; then
+                    continue
+                fi
+            fi
         else
             if (( directories_only )); then continue; fi
             for pattern in "${excluded_file_regexes[@]}"; do
                 if [[ $name =~ $pattern ]]; then continue 2; fi
             done
+            if (( ${#isolate_patterns[@]} )) && ! _dsa_isolate_match "$name"; then
+                continue
+            fi
         fi
         entries+=("$entry")
     done
@@ -374,10 +453,12 @@ _dsa_tree() {
 _dsa_list() (
     local target=. have_target=0 directories_only=0 literal=0 depth=0 root show_index=0 show_json=0
     local show_size=0 show_lines=0 metrics_module file_color= folder_color= gray= reset=
-    local show_hidden=0 show_counts=0 sort_size=0 sort_times=0 sort_arg key pattern
+    local show_hidden=0 show_counts=0 sort_size=0 sort_times=0 sort_arg key pattern ext
     local CDPATH= LC_ALL=C
     local -a indexed_paths=('') sort_keys=() keys=()
     local -a excluded_file_regexes=() excluded_dir_globs=() excluded_dir_regexes=()
+    local -a isolate_patterns=()
+    local -A isolate_cache=()
     while (( $# )); do
         if (( ! literal )); then
             case $1 in
@@ -389,6 +470,25 @@ _dsa_list() (
                 -j) show_json=1; shift; continue ;;
                 -s) show_size=1; shift; continue ;;
                 --lines) show_lines=1; shift; continue ;;
+                -is)
+                    pattern=${2-}
+                    if [[ ! $pattern ]]; then
+                        printf 'dsa: -is expects a pattern, e.g. -is %s\n' "'*.md'" >&2
+                        return 2
+                    fi
+                    ext=${pattern##*.}
+                    if [[ $pattern != *[*?[]* && $pattern == *.* && -e $pattern &&
+                          -n ${3-} && -e ${3-} && ${3,,} == *."${ext,,}" ]]; then
+                        # Unquoted -is *.md expanded by the shell into
+                        # filenames: isolate that extension, consume them.
+                        isolate_patterns+=("*.${ext,,}")
+                        shift 2
+                        while (( $# )) && [[ -e $1 && ${1,,} == *."${ext,,}" ]]; do shift; done
+                        continue
+                    fi
+                    _dsa_isolate_add "$pattern"
+                    shift 2
+                    continue ;;
                 -xf|-xd|-xdr)
                     pattern=${2-}
                     if [[ ! $pattern ]]; then

@@ -160,6 +160,7 @@ dsa -s -l 1           # show file sizes and recursive folder sizes
 dsa --lines -l 1      # show newline counts for files
 dsa -a -f             # include dot-prefixed entries and show folder counts
 dsa -sp df,nd         # directories first, then name descending
+dsa -l 2 -is '*.md'    # show only Markdown entries and their folders
 dsa -l 2 -xf '\.log$' -xd 'node_modules' -xdr '^cache-[0-9]+$'
 ```
 
@@ -168,6 +169,10 @@ traversal through directory symlinks. Use `-a` to include dot-prefixed entries.
 `-f` displays immediate folder contents as `[files/directories | F/D]`
 and adds `FileCount` and `DirectoryCount` in JSON. The counts include files
 even with `-d` and follow the same hidden-entry visibility as the listing.
+
+`-is PATTERN` isolates entries whose name matches a glob (`-is '*.md'`,
+`-is .md` and `-is md` are equivalent), keeping the folders that lead to
+them in a tree; repeat it to isolate several types.
 
 `-xf` excludes file names by regex, `-xd` excludes directory names by
 glob, and `-xdr` excludes directory names by regex. Quote patterns and
@@ -408,6 +413,7 @@ translated between `/c/...` and `/mnt/c/...` path forms automatically.
 ```bash
 asd -a                 # include hidden entries this time
 asd -f                 # full names, ls-style columns
+asd -is '*.md'         # show only Markdown entries (also -is md)
 asd -df 0              # hide files; saved across sessions
 asd -dd 0              # hide directories; saved across sessions
 asd -df 1 -dd 1        # restore both

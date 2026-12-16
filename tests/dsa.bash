@@ -124,6 +124,14 @@ grep -Fq -- '-sp KEYS' "$sandbox/actual"
 json=$(dsa -j -a -l 2 -xf '\.log$' -xd 'cache-*' -xdr '^\.(hidden|hidden-dir)$' "$tree")
 [[ $json != *'TRACE.LOG'* && $json != *'"Name":"sub"'* && $json != *'"Name":".hidden-dir"'* ]]
 [[ $json == *'"Name":"cache-old"'* && $json == *'"Name":".hidden-note"'* ]]
+touch "$tree/a/guide.md" "$tree/b/readme.MD"
+printf '\ntree/\n├── [1] a/\n│   ╰── [2] guide.md\n╰── [3] b/\n    ╰── [4] readme.MD\n' > "$sandbox/expected"
+dsa -i -l 1 -is '*.md' "$tree" > "$sandbox/actual"
+diff -u "$sandbox/expected" "$sandbox/actual"
+[[ ${_asd_paths[2]} == "$tree/a/guide.md" && ${_asd_paths[4]} == "$tree/b/readme.MD" ]]
+json=$(dsa -j -l 1 -is md "$tree")
+[[ $json == *'"Name":"guide.md"'* && $json != *'TRACE.LOG'* && $json != *'"Name":"note"'* ]]
+if dsa -is 2>/dev/null; then exit 1; fi
 if dsa -xf '[' "$tree" 2>/dev/null || dsa -xdr '(' "$tree" 2>/dev/null ||
     dsa -xd 2>/dev/null; then exit 1; fi
 printf 'dsa tree checks passed\n'
