@@ -148,6 +148,7 @@ printf 'dep\n' > "$compact_tree/node_modules/pkg/index.js"
 printf 'scratch\n' > "$compact_tree/tmp/scratch.txt"
 for n in 1 2 3 4; do printf 'r\n' > "$compact_tree/report-$n.md"; done
 printf '[package]\n' > "$compact_tree/Cargo.toml"
+printf 'bin\n' > "$compact_tree/tool.exe"
 compact_out=$(COLUMNS=100 dsa -c "$compact_tree")
 [[ $compact_out != *'Files:'* && $compact_out != *'Top Extensions'* ]]
 [[ $compact_out != *'files,'* && $compact_out != *'150L'* ]]
@@ -157,10 +158,12 @@ compact_out=$(COLUMNS=100 dsa -c "$compact_tree")
 [[ $compact_out == *'docs/guide.md'* && $compact_out == *'fixtures/sample.go'* ]]
 [[ $compact_out == *'node_modules/pkg/index.js'* ]]
 [[ $compact_out == *'report-*.md ×4'* ]]
+[[ $compact_out == *'tool.exe'* ]]
 [[ $compact_out != *'auto filter'* ]]
 compact_af=$(COLUMNS=100 dsa -c -af "$compact_tree")
 [[ $compact_af != *'guide.md'* && $compact_af != *'sample.go'* ]]
 [[ $compact_af != *'node_modules'* && $compact_af != *'scratch.txt'* ]]
+[[ $compact_af != *'tool.exe'* ]]
 [[ $compact_af == *'auto filter: only'*'exclude fixtures'* ]]
 compact_is=$(COLUMNS=100 dsa -c -is '*.md' "$compact_tree")
 [[ $compact_is == *'docs/guide.md'* && $compact_is == *'report-*.md ×4'* ]]

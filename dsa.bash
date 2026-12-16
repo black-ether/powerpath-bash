@@ -1001,7 +1001,7 @@ _dsa_compact() {
             ext_lower=
             if [[ $name == *.* ]]; then ext_lower=${name##*.}; ext_lower=${ext_lower,,}; fi
             case $ext_lower in
-                ''|md|txt|json|lock|sum|mod|csv|xml|svg|png|jpg|jpeg|gif|                ico|woff|woff2|ttf|eot|map|license|log|jsonl|pid|tmp|bak|                out|cache|swp|gitignore|gitattributes|editorconfig|otf|                pdf|mp3|mp4|zip) ;;
+                ''|md|txt|json|lock|sum|mod|csv|xml|svg|png|jpg|jpeg|gif|                ico|woff|woff2|ttf|eot|map|license|log|jsonl|pid|tmp|bak|                out|cache|swp|gitignore|gitattributes|editorconfig|otf|                pdf|mp3|mp4|zip|exe|dll|so|dylib|o|obj|a|lib|pdb) ;;
                 *) code_ext_counts[$ext_lower]=$(( ${code_ext_counts[$ext_lower]:-0} + 1 )) ;;
             esac
             case $ext_lower in
