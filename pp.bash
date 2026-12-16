@@ -126,7 +126,7 @@ _pp_publish_index_vars() {
         unset "a$i" 2>/dev/null || :
     done
     for ((i = 1; i <= count; i++)); do
-        declare -g "a$i=${_asd_paths[i]}" 2>/dev/null || :
+        printf -v "a$i" '%s' "${_asd_paths[i]}" 2>/dev/null || :
     done
     declare -g _asd_index_var_count=$count
 }
@@ -1066,12 +1066,40 @@ _pp_write() (
     mv -f -- "$temp" "$db"
 )
 
+# Display width without spawning wc per name (that dominated listings
+# with CJK filenames, especially in Git Bash). Wide ranges follow the
+# usual wcwidth table; combining and zero-_vw_width marks count as 0.
 _pp_width() {
-    local value=$1 measured=${#1}
-    if [[ $value == *[!$'\x20'-$'\x7e']* ]]; then
-        measured=$(printf '%s\n' "$value" | command wc -L) || measured=${#value}
+    local _vw_value=$1 _vw_i _vw_char _vw_cp _vw_width=0
+    if [[ $_vw_value != *[!$'\x20'-$'\x7e']* ]]; then
+        printf -v "$2" '%d' "${#_vw_value}"
+        return 0
     fi
-    printf -v "$2" '%d' "$measured"
+    case ${LC_ALL:-${LC_CTYPE:-${LANG-}}} in
+        *[Uu][Tt][Ff]*) ;;
+        *) local LC_ALL=C.UTF-8 ;;
+    esac
+    for ((_vw_i = 0; _vw_i < ${#_vw_value}; _vw_i++)); do
+        _vw_char=${_vw_value:_vw_i:1}
+        case $_vw_char in
+            [$'\x20'-$'\x7e']) _vw_width=$((_vw_width + 1)); continue ;;
+        esac
+        printf -v _vw_cp '%d' "'$_vw_char"
+        if (( _vw_cp >= 0x1100 && _vw_cp <= 0x115F || _vw_cp >= 0x2E80 && _vw_cp <= 0xA4CF ||
+              _vw_cp >= 0xAC00 && _vw_cp <= 0xD7A3 || _vw_cp >= 0xF900 && _vw_cp <= 0xFAFF ||
+              _vw_cp >= 0xFE10 && _vw_cp <= 0xFE19 || _vw_cp >= 0xFE30 && _vw_cp <= 0xFE6F ||
+              _vw_cp >= 0xFF00 && _vw_cp <= 0xFF60 || _vw_cp >= 0xFFE0 && _vw_cp <= 0xFFE6 ||
+              _vw_cp >= 0x1F300 && _vw_cp <= 0x1F64F || _vw_cp >= 0x1F900 && _vw_cp <= 0x1F9FF ||
+              _vw_cp >= 0x20000 )); then
+            _vw_width=$((_vw_width + 2))
+        elif (( _vw_cp < 0x20 || _vw_cp >= 0x300 && _vw_cp <= 0x36F ||
+                _vw_cp >= 0x200B && _vw_cp <= 0x200F || _vw_cp >= 0xFE00 && _vw_cp <= 0xFE0F )); then
+            :
+        else
+            _vw_width=$((_vw_width + 1))
+        fi
+    done
+    printf -v "$2" '%d' "$_vw_width"
 }
 
 _pp_shorten() {

@@ -62,6 +62,15 @@ fixed_columns() {
         $'\e[36m1\e[0m  \e[32malpha\e[0m  2  \e[1;32mb\e[0m\e[90m/\e[0m     3  c'
     equal "$(_asd_print_columns 2 10 "${cells[@]}")" $'1  alpha  3  c\n2  b/'
     if _asd_print_columns 2 7 "${cells[@]}"; then fail 'columns exceeded the available width'; fi
+    # Custom colors.conf sequences strip generically, not just defaults.
+    equal "$(_asd_print_columns 2 10 $'\e[1;35m1  alpha\e[0m' '2  b/')" \
+        $'\e[1;35m1  alpha\e[0m  2  b/'
+    # Width is measured in Bash: CJK/emoji count 2, combining marks 0.
+    local width
+    _asd_visual_width $'1  \xe6\x96\x87\xe4\xbb\xb6.txt' width; equal "$width" 11
+    _asd_visual_width $'a\xf0\x9f\x98\x80b' width; equal "$width" 4
+    _asd_visual_width $'e\xcc\x81x' width; equal "$width" 2
+    _asd_visual_width 'plain-ascii' width; equal "$width" 11
 }
 modified_default() {
     touch a-old z-new
@@ -205,7 +214,18 @@ STAT
     : > "$root/stat.log"
     REAL_STAT="$real_stat" STAT_LOG="$root/stat.log" PATH="$PWD/mock-bin:$PATH" asd >"$root/list"
     equal "${#_asd_paths[@]}" 132
-    equal "$(grep -c '^stat$' "$root/stat.log")" 3
+    # Batched by command-line length: one stat for all 131 short names.
+    equal "$(grep -c '^stat$' "$root/stat.log")" 1
+    verify_index
+    # One broken symlink must not lose entries or force per-item stat:
+    # the failed batch splits and retries around the bad entry.
+    ln -s missing-target broken-link
+    : > "$root/stat.log"
+    REAL_STAT="$real_stat" STAT_LOG="$root/stat.log" PATH="$PWD/mock-bin:$PATH" asd >"$root/list"
+    equal "${#_asd_paths[@]}" 133
+    local stat_calls
+    stat_calls=$(grep -c '^stat$' "$root/stat.log")
+    (( stat_calls <= 20 )) || fail "broken symlink caused $stat_calls stat calls"
     verify_index
 }
 invalid_flags_do_not_move() {

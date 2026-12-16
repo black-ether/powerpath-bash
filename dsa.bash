@@ -161,7 +161,7 @@ _dsa_publish_index_vars() {
         unset "a$i" 2>/dev/null || :
     done
     for ((i = 1; i <= count; i++)); do
-        declare -g "a$i=${_asd_paths[i]}" 2>/dev/null || :
+        printf -v "a$i" '%s' "${_asd_paths[i]}" 2>/dev/null || :
     done
     declare -g _asd_index_var_count=$count
 }

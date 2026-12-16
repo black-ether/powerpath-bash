@@ -161,7 +161,7 @@ _asd_publish_index_vars() {
         unset "a$i" 2>/dev/null || :
     done
     for ((i = 1; i <= count; i++)); do
-        declare -g "a$i=${_asd_paths[i]}" 2>/dev/null || :
+        printf -v "a$i" '%s' "${_asd_paths[i]}" 2>/dev/null || :
     done
     declare -g _asd_index_var_count=$count
 }
@@ -172,38 +172,72 @@ _asd_du_bytes() {
     printf '%s' "${raw%%$'\t'*}"
 }
 
-# We sort only metadata and positions, never raw filenames. NUL framing
-# keeps names with tabs, newlines, and spaces intact all the way to asd.
+# Split newline-framed output into an array without mapfile: reading a
+# pipe with mapfile costs ~45ms per 1000 lines here (byte-at-a-time),
+# while capture + word splitting is a few ms. Only for data whose lines
+# are known non-empty and newline-free (timestamps, rank records) --
+# never raw filenames. Globbing is disabled during the split.
+_asd_split_lines() {
+    local IFS=$'\n' restore_glob=0
+    local -n _asd_split_out=$2
+    case $- in *f*) restore_glob=1 ;; esac
+    set -f
+    _asd_split_out=($1)
+    if (( ! restore_glob )); then set +f; fi
+}
+
+# Fill timestamps[start..start+count) with one stat process. A failed
+# batch (e.g. one broken symlink) splits in half and retries, so a single
+# bad entry cannot force per-item stat spawns for the whole directory.
+# Uses the caller's paths/timestamps arrays (Bash dynamic scoping).
+_asd_rank_stat() {
+    local fmt=$1 start=$2 count=$3 half j data
+    local -a chunk=()
+    data=$(TZ=UTC0 command stat -L -c "$fmt" -- "${paths[@]:start:count}" 2>/dev/null)
+    _asd_split_lines "$data" chunk
+    if (( ${#chunk[@]} == count )); then
+        for ((j = 0; j < count; j++)); do timestamps[start + j]=${chunk[j]}; done
+        return 0
+    fi
+    if (( count == 1 )); then
+        timestamps[start]=$(TZ=UTC0 command stat -L -c "$fmt" -- "${paths[start]}" 2>/dev/null) ||
+            timestamps[start]=
+        return 0
+    fi
+    half=$((count / 2))
+    _asd_rank_stat "$fmt" "$start" "$half"
+    _asd_rank_stat "$fmt" "$((start + half))" "$((count - half))"
+}
+
+# We sort only metadata and positions, never raw filenames, so rank
+# records are safely newline-framed whatever the names contain.
 _asd_rank() (
     set -o pipefail
     local mode=$1 i=0 item key= fmt= missing ext hex j byte
-    local sort_key=-k2,2 offset jcount
-    local -a paths=() timestamps=() chunk=()
+    local sort_key=-k2,2 start length jcount reverse=0 numeric=0
+    local -a paths=() timestamps=() missings=() keys=() order=()
     shift
     case $mode in
-        dm) fmt=%y ;; dmd) fmt=%y; sort_key=-k2,2r ;;
-        la) fmt=%x ;; lad) fmt=%x; sort_key=-k2,2r ;;
-        dc) fmt=%w ;; dcd) fmt=%w; sort_key=-k2,2r ;;
-        s) sort_key=-k2,2nr ;;
+        dm) fmt=%y ;; dmd) fmt=%y; sort_key=-k2,2r; reverse=1 ;;
+        la) fmt=%x ;; lad) fmt=%x; sort_key=-k2,2r; reverse=1 ;;
+        dc) fmt=%w ;; dcd) fmt=%w; sort_key=-k2,2r; reverse=1 ;;
+        s) sort_key=-k2,2nr; reverse=1; numeric=1 ;;
     esac
-    if [[ -n $fmt ]]; then
+    if [[ -n $fmt || $mode == s ]]; then
         for item in "$@"; do paths+=("./$item"); done
-        # Keep Windows command lines short, and avoid spawning stat for
-        # every entry in the default view. A failed batch is retried per item.
-        for ((offset=0; offset<${#paths[@]}; offset+=64)); do
-            jcount=$((${#paths[@]}-offset))
-            if (( jcount > 64 )); then jcount=64; fi
-            mapfile -d '' -t chunk < <(
-                TZ=UTC0 command stat -L --printf="$fmt\\0" -- "${paths[@]:offset:jcount}" 2>/dev/null && printf '\0'
-            ) || return 1
-            if (( ${#chunk[@]} == jcount+1 )) && [[ ${chunk[jcount]} == '' ]]; then
-                timestamps+=("${chunk[@]:0:jcount}")
-            else
-                for item in "${paths[@]:offset:jcount}"; do
-                    key=$(TZ=UTC0 command stat -L -c "$fmt" -- "$item" 2>/dev/null) || key=
-                    timestamps+=("$key")
-                done
-            fi
+        # Batch by command-line length, not count: spawning stat is the
+        # expensive part, especially in Git Bash, but Windows command
+        # lines must stay well under the ~32k limit.
+        start=0
+        while (( start < ${#paths[@]} )); do
+            length=0 jcount=0
+            while (( start + jcount < ${#paths[@]} )); do
+                if (( jcount && length + ${#paths[start + jcount]} + 3 > 6000 )); then break; fi
+                length=$((length + ${#paths[start + jcount]} + 3))
+                jcount=$((jcount + 1))
+            done
+            _asd_rank_stat "${fmt:-%s}" "$start" "$jcount"
+            start=$((start + jcount))
         done
     fi
     for item in "$@"; do
@@ -213,7 +247,7 @@ _asd_rank() (
                 if [[ -d ./$item && ! -L ./$item ]]; then
                     key=$(_asd_du_bytes "./$item" 2>/dev/null) || key=
                 else
-                    key=$(command stat -c %s -- "./$item" 2>/dev/null) || key=
+                    key=${timestamps[i]}
                 fi ;;
             t)
                 if [[ ! -d ./$item ]]; then
@@ -231,9 +265,42 @@ _asd_rank() (
                 key=${timestamps[i]} ;;
         esac
         if [[ $mode != t && ( -z $key || $key == - ) ]]; then missing=1; key=0; fi
-        printf '%d\t%s\t%d\0' "$missing" "$key" "$i"
+        missings+=("$missing")
+        keys+=("$key")
         i=$((i+1))
-    done | LC_ALL=C command sort -z -s -t $'\t' -k1,1n "$sort_key"
+    done
+    if (( ${#keys[@]} <= 64 )); then
+        # Insertion sort in Bash: spawning sort costs more than this for
+        # small listings, especially in Git Bash. Stable, like sort -s.
+        local cur prev
+        for ((i = 0; i < ${#keys[@]}; i++)); do
+            cur=$i
+            j=$((i - 1))
+            while (( j >= 0 )); do
+                prev=${order[j]}
+                if (( missings[prev] < missings[cur] )); then break; fi
+                if (( missings[prev] == missings[cur] )); then
+                    if (( numeric )); then
+                        if (( keys[prev] >= keys[cur] )); then break; fi
+                    elif (( reverse )); then
+                        if [[ ! ${keys[prev]} < ${keys[cur]} ]]; then break; fi
+                    else
+                        if [[ ! ${keys[prev]} > ${keys[cur]} ]]; then break; fi
+                    fi
+                fi
+                order[j + 1]=$prev
+                j=$((j - 1))
+            done
+            order[j + 1]=$cur
+        done
+        for i in "${order[@]}"; do
+            printf '%d\t%s\t%d\n' "${missings[i]}" "${keys[i]}" "$i"
+        done
+    else
+        for ((i = 0; i < ${#keys[@]}; i++)); do
+            printf '%d\t%s\t%d\n' "${missings[i]}" "${keys[i]}" "$i"
+        done | LC_ALL=C command sort -s -t $'\t' -k1,1n "$sort_key"
+    fi
 )
 
 # The first record is the optional size; the last empty record confirms
@@ -242,7 +309,7 @@ _asd_read_directory() (
     local LC_ALL=C CDPATH=
     local dest=$1 hidden=$2 files=$3 dirs=$4 mode=$5 sizes=$6
     local -a names=() ranked=()
-    local item record i last size= missing_time=0
+    local item record i size= missing_time=0 data
     unset GLOBIGNORE GLOBSORT || return 1
     set +f
     shopt -u dotglob failglob nocaseglob
@@ -263,10 +330,9 @@ _asd_read_directory() (
             n) printf '%s\0' "${names[@]}" || return 1 ;;
             nd) for ((i=${#names[@]}-1; i>=0; i--)); do printf '%s\0' "${names[i]}" || return 1; done ;;
             *)
-                mapfile -d '' -t ranked < <(_asd_rank "$mode" "${names[@]}" && printf '\0') || return 1
-                last=$((${#ranked[@]}-1))
-                if (( last != ${#names[@]} )) || [[ ${ranked[last]} != '' ]]; then return 1; fi
-                unset 'ranked[last]'
+                data=$(_asd_rank "$mode" "${names[@]}") || return 1
+                _asd_split_lines "$data" ranked
+                if (( ${#ranked[@]} != ${#names[@]} )); then return 1; fi
                 for record in "${ranked[@]}"; do
                     i=${record##*$'\t'}
                     printf '%s\0' "${names[i]}" || return 1
@@ -383,31 +449,74 @@ _asd_copy_to_clipboard() {
     fi
 }
 
+_asd_pad='                    '
+
+# Display width without spawning wc per name (that dominated listings
+# with CJK filenames, especially in Git Bash). Wide ranges follow the
+# usual wcwidth table; combining and zero-_vw_width marks count as 0.
 _asd_visual_width() {
-    local value=$1 measured=${#1}
-    if [[ $value == *[!$'\x20'-$'\x7e']* ]]; then
-        measured=$(printf '%s\n' "$value" | command wc -L 2>/dev/null) || measured=${#value}
+    local _vw_value=$1 _vw_i _vw_char _vw_cp _vw_width=0
+    if [[ $_vw_value != *[!$'\x20'-$'\x7e']* ]]; then
+        printf -v "$2" '%d' "${#_vw_value}"
+        return 0
     fi
-    printf -v "$2" '%d' "$measured"
+    case ${LC_ALL:-${LC_CTYPE:-${LANG-}}} in
+        *[Uu][Tt][Ff]*) ;;
+        *) local LC_ALL=C.UTF-8 ;;
+    esac
+    for ((_vw_i = 0; _vw_i < ${#_vw_value}; _vw_i++)); do
+        _vw_char=${_vw_value:_vw_i:1}
+        case $_vw_char in
+            [$'\x20'-$'\x7e']) _vw_width=$((_vw_width + 1)); continue ;;
+        esac
+        printf -v _vw_cp '%d' "'$_vw_char"
+        if (( _vw_cp >= 0x1100 && _vw_cp <= 0x115F || _vw_cp >= 0x2E80 && _vw_cp <= 0xA4CF ||
+              _vw_cp >= 0xAC00 && _vw_cp <= 0xD7A3 || _vw_cp >= 0xF900 && _vw_cp <= 0xFAFF ||
+              _vw_cp >= 0xFE10 && _vw_cp <= 0xFE19 || _vw_cp >= 0xFE30 && _vw_cp <= 0xFE6F ||
+              _vw_cp >= 0xFF00 && _vw_cp <= 0xFF60 || _vw_cp >= 0xFFE0 && _vw_cp <= 0xFFE6 ||
+              _vw_cp >= 0x1F300 && _vw_cp <= 0x1F64F || _vw_cp >= 0x1F900 && _vw_cp <= 0x1F9FF ||
+              _vw_cp >= 0x20000 )); then
+            _vw_width=$((_vw_width + 2))
+        elif (( _vw_cp < 0x20 || _vw_cp >= 0x300 && _vw_cp <= 0x36F ||
+                _vw_cp >= 0x200B && _vw_cp <= 0x200F || _vw_cp >= 0xFE00 && _vw_cp <= 0xFE0F )); then
+            :
+        else
+            _vw_width=$((_vw_width + 1))
+        fi
+    done
+    printf -v "$2" '%d' "$_vw_width"
 }
 
+# Uses the caller's cell_lengths array when it matches the cell count
+# (asd measures each name once while building cells). Otherwise strips
+# ANSI color sequences generically -- any colors.conf value, not just
+# the defaults -- and measures what remains.
 _asd_print_columns() {
     local columns=$1 slot=$2
     shift 2
-    local count=$# rows row i cell visible cells_wide
+    local count=$# rows row i cell visible rest cells_wide
     local -a cells=("$@") lengths=()
     if (( count == 0 )); then return 0; fi
     rows=$(((count + columns - 1) / columns))
-    for cell in "$@"; do
-        visible=${cell//$'\e[32m'/}
-        visible=${visible//$'\e[1;32m'/}
-        visible=${visible//$'\e[36m'/}
-        visible=${visible//$'\e[90m'/}
-        visible=${visible//$'\e[0m'/}
-        _asd_visual_width "$visible" cells_wide
-        if (( columns > 1 && cells_wide > slot )); then return 1; fi
-        lengths+=("$cells_wide")
-    done
+    if declare -p cell_lengths >/dev/null 2>&1 && (( ${#cell_lengths[@]} == count )); then
+        lengths=("${cell_lengths[@]}")
+        if (( columns > 1 )); then
+            for cells_wide in "${lengths[@]}"; do
+                if (( cells_wide > slot )); then return 1; fi
+            done
+        fi
+    else
+        for cell in "$@"; do
+            visible=$cell
+            while [[ $visible == *$'\e['* ]]; do
+                rest=${visible#*$'\e['}
+                visible=${visible%%$'\e['*}${rest#*m}
+            done
+            _asd_visual_width "$visible" cells_wide
+            if (( columns > 1 && cells_wide > slot )); then return 1; fi
+            lengths+=("$cells_wide")
+        done
+    fi
     for ((row=0; row<rows; row++)); do
         for ((i=row; i<count; i+=rows)); do
             printf '%s' "${cells[i]}"
@@ -431,7 +540,7 @@ asd() {
     local terminal=0 columns=1 slot=0 index_width index_color= display_name name_limit name_width folder_count=0
     local show_hidden=0 show_size=0 show_lines=0 copy_mode=0 sort_mode=dmd files=1 dirs=1 files_option= dirs_option=
     local CDPATH=
-    local -a entries=() records=() cells=() measurements=()
+    local -a entries=() records=() cells=() cell_lengths=() measurements=()
 
     while (( $# )); do
         case $1 in
@@ -622,19 +731,19 @@ asd() {
             display_name=$entry
             if [[ $entry == *[[:cntrl:]]* ]]; then printf -v display_name '%q' "$entry"; fi
             name_limit=$((slot - index_width - 2 - ${#suffix} - ${#metrics_label}))
-            if (( name_limit >= 3 )); then
+            _asd_visual_width "$display_name" name_width
+            if (( name_limit >= 3 && name_width > name_limit )); then
+                display_name=${display_name:0:name_limit-2}
                 _asd_visual_width "$display_name" name_width
-                if (( name_width > name_limit )); then
-                    display_name=${display_name:0:name_limit-2}
+                while (( name_width > name_limit - 2 )); do
+                    display_name=${display_name:0:-1}
                     _asd_visual_width "$display_name" name_width
-                    while (( name_width > name_limit - 2 )); do
-                        display_name=${display_name:0:-1}
-                        _asd_visual_width "$display_name" name_width
-                    done
-                    display_name+=..
-                fi
+                done
+                display_name+=..
+                name_width=$((name_width + 2))
             fi
-            printf -v cell '%s%-*d%s %s%s%s' "$index_color" "$index_width" "$i" "$reset" "$entry_color" "$display_name" "$reset"
+            cell="$index_color$i${_asd_pad:0:index_width-${#i}}$reset $entry_color$display_name$reset"
+            cell_lengths+=("$((index_width + 1 + name_width + ${#suffix} + ${#metrics_label}))")
         else
             printf -v cell '%d  %s%q%s' "$i" "$entry_color" "$entry" "$reset"
         fi
