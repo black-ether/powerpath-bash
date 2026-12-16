@@ -135,36 +135,37 @@ json=$(dsa -j -l 1 -is md "$tree")
 if dsa -is 2>/dev/null; then exit 1; fi
 if dsa -xf '[' "$tree" 2>/dev/null || dsa -xdr '(' "$tree" 2>/dev/null ||
     dsa -xd 2>/dev/null; then exit 1; fi
-# Compact codemap-style tree.
+# Compact clean tree, with opt-in auto filter.
 compact_tree=$sandbox/compact
-mkdir -p "$compact_tree/src/deep" "$compact_tree/docs" "$compact_tree/fixtures" "$compact_tree/node_modules/pkg"
+mkdir -p "$compact_tree/src/deep" "$compact_tree/docs" "$compact_tree/fixtures" "$compact_tree/node_modules/pkg" "$compact_tree/tmp"
 printf 'x\n%.0s' {1..150} > "$compact_tree/src/main.go"
-printf 'fn helper() {}\n' > "$compact_tree/src/helper.go"
-printf 'fn test_helper() {}\n' > "$compact_tree/src/helper_test.go"
+printf 'func helper() {}\n' > "$compact_tree/src/helper.go"
+printf 'func testHelper() {}\n' > "$compact_tree/src/helper_test.go"
 printf 'only\n' > "$compact_tree/src/deep/only.go"
 printf '# Guide\n' > "$compact_tree/docs/guide.md"
 printf 'sample\n' > "$compact_tree/fixtures/sample.go"
 printf 'dep\n' > "$compact_tree/node_modules/pkg/index.js"
+printf 'scratch\n' > "$compact_tree/tmp/scratch.txt"
 for n in 1 2 3 4; do printf 'r\n' > "$compact_tree/report-$n.md"; done
 printf '[package]\n' > "$compact_tree/Cargo.toml"
 compact_out=$(COLUMNS=100 dsa -c "$compact_tree")
-[[ $compact_out == *'Files: 5 (after ignore rules and filters)'* ]]
-[[ $compact_out == *'Top Extensions: .go (4), .toml (1)'* ]]
-[[ $compact_out == *'src/ (4 files,'* ]]
-[[ $compact_out == *'deep/only.go'* ]]
-[[ $compact_out == *'main.go 150L'* ]]
+[[ $compact_out != *'Files:'* && $compact_out != *'Top Extensions'* ]]
+[[ $compact_out != *'files,'* && $compact_out != *'150L'* ]]
+[[ $compact_out == *'src/'* && $compact_out == *'deep/only.go'* ]]
 [[ $compact_out == *'helper.go (+1 test)'* ]]
 [[ $compact_out != *'helper_test.go'* ]]
-[[ $compact_out != *'guide.md'* && $compact_out != *'sample.go'* ]]
-[[ $compact_out != *'node_modules'* ]]
-[[ $compact_out == *'auto filter: only'*'exclude fixtures'* ]]
-compact_all=$(COLUMNS=100 dsa -c -a "$compact_tree")
-[[ $compact_all == *'docs/guide.md'* ]]
-[[ $compact_all == *'report-*.md ×4'* ]]
-[[ $compact_all == *'fixtures/sample.go'* ]]
-[[ $compact_all != *'auto filter'* ]]
+[[ $compact_out == *'docs/guide.md'* && $compact_out == *'fixtures/sample.go'* ]]
+[[ $compact_out == *'node_modules/pkg/index.js'* ]]
+[[ $compact_out == *'report-*.md ×4'* ]]
+[[ $compact_out != *'auto filter'* ]]
+compact_af=$(COLUMNS=100 dsa -c -af "$compact_tree")
+[[ $compact_af != *'guide.md'* && $compact_af != *'sample.go'* ]]
+[[ $compact_af != *'node_modules'* && $compact_af != *'scratch.txt'* ]]
+[[ $compact_af == *'auto filter: only'*'exclude fixtures'* ]]
+compact_lines=$(COLUMNS=100 dsa -c --lines "$compact_tree")
+[[ $compact_lines == *'main.go 150L'* ]]
 compact_capped=$(COLUMNS=100 dsa -c -l 0 "$compact_tree")
 [[ $compact_capped == *'... 1 directory, 3 files'* ]]
 if dsa -c -i "$compact_tree" 2>/dev/null || dsa -c -j "$compact_tree" 2>/dev/null ||
-    dsa -c -s "$compact_tree" 2>/dev/null; then exit 1; fi
+    dsa -c -s "$compact_tree" 2>/dev/null || dsa -af "$compact_tree" 2>/dev/null; then exit 1; fi
 printf 'dsa tree checks passed\n'
