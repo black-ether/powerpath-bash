@@ -160,6 +160,7 @@ dsa -s -l 1           # show file sizes and recursive folder sizes
 dsa --lines -l 1      # show newline counts for files
 dsa -a -f             # include dot-prefixed entries and show folder counts
 dsa -sp df,nd         # directories first, then name descending
+dsa -c ./project       # concise whole-repo tree, codemap style
 dsa -l 2 -is '*.md'    # show only Markdown entries and their folders
 dsa -l 2 -xf '\.log$' -xd 'node_modules' -xdr '^cache-[0-9]+$'
 ```
@@ -174,6 +175,26 @@ even with `-d` and follow the same hidden-entry visibility as the listing.
 `-is .md` and `-is md` are equivalent), keeping the folders that lead to
 them in a tree; repeat it or pass a comma list (`-is '*.md,*.py'`)
 to isolate several types.
+
+`-c` / `--compact` renders a concise whole-repo tree modelled on
+[codemap](https://github.com/JordanCoin/codemap)'s orientation view:
+a header with file count, total size and top extensions; directories
+first, each summarised as `(N files, size, all .ext)`; single-child
+directory chains flattened onto one line (`metrics/src/main.rs`);
+each directory's files packed into a column grid instead of one per
+line; runs of similarly named siblings collapsed (`report-*.md ×4`);
+test files folded into the file they test (`helper.rs (+1 test)`);
+and line counts shown only at 100+ lines. Inside a git repo the file
+list is git's (tracked plus untracked, `.gitignore` respected);
+elsewhere it is a plain walk. `node_modules`, `target`, `vendor` and
+similar build/dependency directories are always skipped, other
+dot-directories are included, and an auto filter keeps the top code
+extensions while dropping noise directories such as `fixtures` —
+announced in a footer, disabled by `-a` (all types) and replaced by
+an explicit `-is`. Depth is unlimited by default; `-l LEVEL` caps it
+and summarises hidden levels. `-c` cannot combine with `-i`, `-j`,
+`-f`, `-s`, `--lines` or `-sp`, since collapsed entries have no
+single index and the view already shows counts, sizes and lines.
 
 `-xf` excludes file names by regex, `-xd` excludes directory names by
 glob, and `-xdr` excludes directory names by regex. Quote patterns and

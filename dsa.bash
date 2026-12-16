@@ -23,6 +23,27 @@ Listing options
   -j             Output a JSON array instead of a tree. Combine with -i
                  to include an Index field and share the numbered paths.
   -f             Show immediate folder counts as [files/directories | F/D].
+  -c, --compact  Concise whole-repo tree, codemap style: directories
+                 first with recursive (N files, size, all .ext)
+                 summaries, single-child directory chains flattened
+                 onto one line, each directory's files packed into a
+                 column grid, runs of similarly named files collapsed
+                 (report-*.md x7), test files folded into the file
+                 they test, line counts shown at 100+ lines, and a
+                 header with file count, total size and top
+                 extensions. Inside a git repo the file list is
+                 git's (tracked + untracked, .gitignore respected);
+                 elsewhere it is a plain walk. node_modules, target,
+                 vendor and similar build/dependency directories are
+                 always skipped; other dot-directories are included.
+                 Like codemap, an auto filter keeps the top code
+                 extensions and drops noise directories (fixtures,
+                 coverage) and bulk assets, saying so in a footer;
+                 -a disables it and shows all types, and -is
+                 replaces it.
+                 Unlimited depth by default; -l LEVEL caps it and
+                 hidden levels are summarised. Cannot combine with
+                 -i, -j, -f, -s, --lines or -sp.
   -is PATTERN    Show only entries whose name matches PATTERN, e.g.
                  -is '*.md' (quote it), -is .md, or -is md, plus the
                  folders leading to them. Repeat to isolate several
@@ -59,6 +80,7 @@ Exclusions
 
 Examples
   dsa -a -d -l 2 -f
+  dsa -c ./project
   dsa -l 2 -is '*.md'
   dsa -i -sp df,nd ./project
   dsa -s --lines -xf '\.log$' -xd 'node_modules' ./project
@@ -460,10 +482,768 @@ _dsa_tree() {
     if (( show_json )); then printf ']'; fi
 }
 
+# Compact repo tree (-c), modelled on codemap's orientation tree
+# (JordanCoin/codemap render/tree_compact.go): directories first with
+# recursive file-count/size summaries, single-child directory chains
+# flattened onto one line, each directory's files packed into a column
+# grid, runs of similarly named siblings collapsed to a pattern, test
+# files folded into the file they test, and line counts shown only at
+# 100+ lines. Import/hub markers are codemap's dependency graph, not
+# part of the tree shape, and are deliberately not reproduced.
+
+_dsa_visual_width() {
+    local _vw_value=$1 _vw_i _vw_char _vw_cp _vw_width=0
+    if [[ $_vw_value != *[!$'\x20'-$'\x7e']* ]]; then
+        printf -v "$2" '%d' "${#_vw_value}"
+        return 0
+    fi
+    case ${LC_ALL:-${LC_CTYPE:-${LANG-}}} in
+        *[Uu][Tt][Ff]*) ;;
+        *) local LC_ALL=C.UTF-8 ;;
+    esac
+    for ((_vw_i = 0; _vw_i < ${#_vw_value}; _vw_i++)); do
+        _vw_char=${_vw_value:_vw_i:1}
+        case $_vw_char in
+            [$'\x20'-$'\x7e']) _vw_width=$((_vw_width + 1)); continue ;;
+        esac
+        printf -v _vw_cp '%d' "'$_vw_char"
+        if (( _vw_cp >= 0x1100 && _vw_cp <= 0x115F || _vw_cp >= 0x2E80 && _vw_cp <= 0xA4CF ||
+              _vw_cp >= 0xAC00 && _vw_cp <= 0xD7A3 || _vw_cp >= 0xF900 && _vw_cp <= 0xFAFF ||
+              _vw_cp >= 0xFE10 && _vw_cp <= 0xFE19 || _vw_cp >= 0xFE30 && _vw_cp <= 0xFE6F ||
+              _vw_cp >= 0xFF00 && _vw_cp <= 0xFF60 || _vw_cp >= 0xFFE0 && _vw_cp <= 0xFFE6 ||
+              _vw_cp >= 0x1F300 && _vw_cp <= 0x1F64F || _vw_cp >= 0x1F900 && _vw_cp <= 0x1F9FF ||
+              _vw_cp >= 0x20000 )); then
+            _vw_width=$((_vw_width + 2))
+        elif (( _vw_cp < 0x20 || _vw_cp >= 0x300 && _vw_cp <= 0x36F ||
+                _vw_cp >= 0x200B && _vw_cp <= 0x200F || _vw_cp >= 0xFE00 && _vw_cp <= 0xFE0F )); then
+            :
+        else
+            _vw_width=$((_vw_width + 1))
+        fi
+    done
+    printf -v "$2" '%d' "$_vw_width"
+}
+
+# codemap's formatSize: one decimal, 1024-based, e.g. 216.5KB, 0.0B.
+_dsa_compact_size() {
+    local amount=$1 unit=0 tenths
+    local -a units=(B KB MB GB TB)
+    while (( amount >= 1024 && unit < 4 )); do
+        amount=$((amount / 1024))
+        unit=$((unit + 1))
+    done
+    # Recompute with one decimal from the original byte count.
+    local divisor=1 i
+    for ((i = 0; i < unit; i++)); do divisor=$((divisor * 1024)); done
+    tenths=$(( ($1 * 10 + divisor / 2) / divisor ))
+    printf -v "$2" '%d.%d%s' "$((tenths / 10))" "$((tenths % 10))" "${units[unit]}"
+}
+
+# Directory names codemap never scans, whatever the ignore rules say.
+_dsa_compact_ignored_dir() {
+    case $1 in
+        .git|node_modules|vendor|.codemap|.docmap|testdata|Pods|build|\
+        DerivedData|.idea|.vscode|__pycache__|.DS_Store|venv|.venv|.env|\
+        .pytest_cache|.mypy_cache|.ruff_cache|.coverage|htmlcov|.tox|\
+        dist|.next|.nuxt|target|.gradle|.cargo|.dart_tool|\
+        .grammar-build|grammars) return 0 ;;
+    esac
+    return 1
+}
+
+# runKey: replace every digit-bearing alphanumeric token of the stem
+# with "*", keeping a leading word of 2+ letters (file12 -> file*).
+# Sets _rk_key and _rk_varied in the caller.
+_dsa_compact_run_key() {
+    local name=$1 stem ext= token= char i
+    if [[ $name == *.* && ${name%.*} ]]; then
+        stem=${name%.*}
+        ext=.${name##*.}
+    else
+        stem=$name
+    fi
+    _rk_key=
+    _rk_varied=0
+    for ((i = 0; i <= ${#stem}; i++)); do
+        char=${stem:i:1}
+        if [[ $char == [A-Za-z0-9] ]]; then
+            token+=$char
+            continue
+        fi
+        if [[ $token ]]; then
+            if [[ $token == *[0-9]* ]]; then
+                _rk_varied=1
+                if [[ $token =~ ^([A-Za-z]{2,})[0-9]+$ ]]; then
+                    _rk_key+=${BASH_REMATCH[1]}'*'
+                else
+                    _rk_key+='*'
+                fi
+            else
+                _rk_key+=$token
+            fi
+            token=
+        fi
+        _rk_key+=$char
+    done
+    while [[ $_rk_key =~ \*([-_.:]\*)+ ]]; do
+        _rk_key=${_rk_key/"${BASH_REMATCH[0]}"/'*'}
+    done
+    _rk_key+=$ext
+}
+
+# Test-file conventions codemap folds: Go x_test.go / x_more_test.go,
+# JS/TS x.test.ts / x.spec.tsx, Python test_x.py / x_test.py.
+# $1 name, $2.. sibling names. Sets _ts_subject (may be empty) and
+# returns 0 when the name is a test file at all.
+_dsa_compact_test_subject() {
+    local name=$1 stem ext candidate
+    shift
+    _ts_subject=
+    case $name in
+        *_test.go)
+            stem=${name%_test.go}
+            while [[ $stem ]]; do
+                for candidate in "$@"; do
+                    if [[ $candidate == "$stem.go" ]]; then
+                        _ts_subject=$candidate
+                        return 0
+                    fi
+                done
+                [[ $stem == *_* ]] || break
+                stem=${stem%_*}
+                [[ $stem ]] || break
+            done
+            return 0 ;;
+        test_*.py)
+            stem=${name#test_}
+            stem=${stem%.py}
+            [[ $stem ]] || return 1
+            for candidate in "$@"; do
+                if [[ $candidate == "$stem.py" ]]; then _ts_subject=$candidate; break; fi
+            done
+            return 0 ;;
+        *_test.py)
+            stem=${name%_test.py}
+            [[ $stem ]] || return 1
+            for candidate in "$@"; do
+                if [[ $candidate == "$stem.py" ]]; then _ts_subject=$candidate; break; fi
+            done
+            return 0 ;;
+        *.test.*|*.spec.*)
+            ext=.${name##*.}
+            stem=${name%"$ext"}
+            stem=${stem%.test}
+            stem=${stem%.spec}
+            [[ $stem && $stem != "$name" ]] || return 1
+            for candidate in "$@"; do
+                if [[ $candidate == "$stem$ext" ]]; then
+                    _ts_subject=$candidate
+                    return 0
+                fi
+            done
+            for ext in .ts .tsx .js .jsx .mjs .cjs; do
+                for candidate in "$@"; do
+                    if [[ $candidate == "$stem$ext" ]]; then
+                        _ts_subject=$candidate
+                        return 0
+                    fi
+                done
+            done
+            return 0 ;;
+    esac
+    return 1
+}
+
+# Print one directory's files as a column grid, codemap style: uniform
+# column width (widest label + 1), column-major order, entries too wide
+# for a column on their own row, and up to a tenth of the longest names
+# allowed to be outliers so one long name cannot flatten the grid.
+# $1 prefix, $2.. file node ids. Uses the caller's c_* node arrays.
+_dsa_compact_grid() {
+    local prefix=$1
+    shift
+    local -a ids=("$@") names=() labels=() widths=() items=()
+    local id name label width i j key count orphans=0 parent_name
+    local -A tests_of=() run_members=() run_emitted=() key_of=()
+    local -a kept=()
+    for id in "${ids[@]}"; do names+=("${c_name[id]}"); done
+    parent_name=${c_name[${c_parent[${ids[0]}]}]}
+    local folded=0
+    local -A subject_of=()
+    for i in "${!ids[@]}"; do
+        if _dsa_compact_test_subject "${names[i]}" "${names[@]}"; then
+            subject_of[${ids[i]}]=$_ts_subject
+            if [[ $_ts_subject ]]; then
+                tests_of[$_ts_subject]=$(( ${tests_of[$_ts_subject]:-0} + 1 ))
+                folded=$((folded + 1))
+            else
+                orphans=$((orphans + 1))
+            fi
+        fi
+    done
+    # A tests directory lists unmatched tests by name instead of
+    # counting them as orphans.
+    local list_orphans=0
+    case $parent_name in
+        test|tests|__tests__|spec|specs) list_orphans=1 ;;
+    esac
+    if (( folded == 0 )); then list_orphans=1; fi
+    for i in "${!ids[@]}"; do
+        if [[ -v subject_of[${ids[i]}] ]]; then
+            if [[ ! ${subject_of[${ids[i]}]} ]] && (( list_orphans )); then
+                kept+=("${ids[i]}")
+            fi
+        else
+            kept+=("${ids[i]}")
+        fi
+    done
+    if (( list_orphans )); then orphans=0; fi
+    for id in "${kept[@]}"; do
+        name=${c_name[id]}
+        if (( ${tests_of[$name]:-0} == 0 )); then
+            _dsa_compact_run_key "$name"
+            if (( _rk_varied )); then
+                key_of[$id]=$_rk_key
+                run_members[$_rk_key]=$(( ${run_members[$_rk_key]:-0} + 1 ))
+            fi
+        fi
+    done
+    for id in "${kept[@]}"; do
+        name=${c_name[id]}
+        if [[ -v key_of[$id] ]] && (( run_members[${key_of[$id]}] >= 4 )); then
+            key=${key_of[$id]}
+            if [[ ! -v run_emitted[$key] ]]; then
+                run_emitted[$key]=1
+                label="$key ×${run_members[$key]}"
+                if [[ $label == *[[:cntrl:]]* ]]; then printf -v label '%q' "$label"; fi
+                items+=("$label")
+            fi
+            continue
+        fi
+        label=$name
+        if [[ $label == *[[:cntrl:]]* ]]; then printf -v label '%q' "$label"; fi
+        if (( ${c_lines[id]:-0} >= 100 )); then label+=" ${c_lines[id]}L"; fi
+        count=${tests_of[$name]:-0}
+        if (( count == 1 )); then
+            label+=' (+1 test)'
+        elif (( count > 1 )); then
+            label+=" (+$count tests)"
+        fi
+        items+=("$label")
+    done
+    if (( orphans == 1 )); then
+        items+=('+1 other test')
+    elif (( orphans > 1 )); then
+        items+=("+$orphans other tests")
+    fi
+    (( ${#items[@]} )) || return 0
+    for label in "${items[@]}"; do
+        _dsa_visual_width "$label" width
+        widths+=("$width")
+    done
+    local available=$((c_width - ${#prefix} - 4))
+    if (( available < 40 )); then available=40; fi
+    # Column width: widest + 1, with codemap's outlier allowance.
+    local -a sorted_widths=()
+    mapfile -t sorted_widths < <(printf '%s\n' "${widths[@]}" | command sort -rn)
+    local col_width=$((sorted_widths[0] + 1)) limit k
+    if (( ${#sorted_widths[@]} >= 5 && available / col_width < 2 )); then
+        limit=$(( ${#sorted_widths[@]} / 10 ))
+        if (( limit < 1 )); then limit=1; fi
+        for ((k = 1; k <= limit; k++)); do
+            if (( available / (sorted_widths[k] + 1) >= 2 )); then
+                col_width=$((sorted_widths[k] + 1))
+                break
+            fi
+        done
+    fi
+    local cols=$((available / col_width))
+    if (( cols < 1 )); then cols=1; fi
+    if (( cols > ${#items[@]} )); then cols=${#items[@]}; fi
+    local row=0 lead cell pad
+    _dsa_compact_grid_row() {
+        if (( row == 0 )); then lead="$prefix╰── "; else lead="$prefix    "; fi
+        printf '%s' "$lead"
+        local c
+        for c in "$@"; do
+            printf '%s%s%s' "$file_color" "${items[c]}" "$reset"
+            pad=$((col_width - widths[c]))
+            if (( pad > 0 )); then printf '%*s' "$pad" ''; fi
+        done
+        printf '\n'
+        row=$((row + 1))
+    }
+    if (( sorted_widths[0] < col_width )); then
+        local rows=$(( (${#items[@]} + cols - 1) / cols )) r col idx
+        local -a cells=()
+        for ((r = 0; r < rows; r++)); do
+            cells=()
+            for ((col = 0; col < cols; col++)); do
+                idx=$((col * rows + r))
+                if (( idx < ${#items[@]} )); then cells+=("$idx"); fi
+            done
+            _dsa_compact_grid_row "${cells[@]}"
+        done
+    else
+        local -a cells=()
+        for i in "${!items[@]}"; do
+            if (( widths[i] >= col_width )); then
+                if (( ${#cells[@]} )); then
+                    _dsa_compact_grid_row "${cells[@]}"
+                    cells=()
+                fi
+                _dsa_compact_grid_row "$i"
+                continue
+            fi
+            cells+=("$i")
+            if (( ${#cells[@]} == cols )); then
+                _dsa_compact_grid_row "${cells[@]}"
+                cells=()
+            fi
+        done
+        if (( ${#cells[@]} )); then _dsa_compact_grid_row "${cells[@]}"; fi
+    fi
+}
+
+# Recursive compact renderer. $1 node id, $2 prefix, $3 level of this
+# node's children (root children are level 0). c_depth < 0 = unlimited.
+_dsa_compact_render() {
+    local node=$1 prefix=$2 level=$3
+    local -a dirs=() files=() kids=()
+    local id i connector continuation merged current stats size_label
+    local -a child_ids=()
+    read -r -a child_ids <<< "${c_kids[node]}"
+    for id in "${child_ids[@]}"; do
+        if (( c_is_file[id] )); then files+=("$id"); else dirs+=("$id"); fi
+    done
+    if (( directories_only )); then files=(); fi
+    for i in "${!dirs[@]}"; do
+        id=${dirs[i]}
+        if (( i == ${#dirs[@]} - 1 && ${#files[@]} == 0 )); then
+            connector='╰── '
+            continuation='    '
+        else
+            connector='├── '
+            continuation='│   '
+        fi
+        # Flatten single-child directory chains onto one line.
+        merged=${c_name[id]}
+        current=$id
+        while :; do
+            read -r -a kids <<< "${c_kids[current]}"
+            if (( ${#kids[@]} == 1 )) && (( ! c_is_file[${kids[0]}] )); then
+                current=${kids[0]}
+                merged+=/${c_name[current]}
+            else
+                break
+            fi
+        done
+        read -r -a kids <<< "${c_kids[current]}"
+        if (( ! directories_only && ${#kids[@]} == 1 && c_is_file[${kids[0]}] )); then
+            # A directory holding exactly one file is one line.
+            local file_id=${kids[0]} label=${c_name[${kids[0]}]}
+            if [[ $label == *[[:cntrl:]]* ]]; then printf -v label '%q' "$label"; fi
+            if [[ $merged == *[[:cntrl:]]* ]]; then printf -v merged '%q' "$merged"; fi
+            if (( ${c_lines[file_id]:-0} >= 100 )); then label+=" ${c_lines[file_id]}L"; fi
+            _dsa_compact_size "${c_size[current]}" size_label
+            printf '%s%s%s%s/%s%s%s%s %s(%s)%s\n' "$prefix" "$connector" \
+                "$folder_color" "$merged" "$reset" "$file_color" "$label" \
+                "$reset" "$gray" "$size_label" "$reset"
+            continue
+        fi
+        _dsa_compact_size "${c_size[current]}" size_label
+        if (( c_count[current] == 1 )); then
+            stats=$size_label
+        else
+            stats="${c_count[current]} files, $size_label"
+        fi
+        # "all .ext" when the immediate files share one extension.
+        local -a imm_files=()
+        local kid ext common_ext=
+        for kid in "${kids[@]}"; do
+            if (( c_is_file[kid] )); then imm_files+=("$kid"); fi
+        done
+        if (( ${#imm_files[@]} > 1 )); then
+            common_ext=${c_ext[${imm_files[0]}]}
+            for kid in "${imm_files[@]}"; do
+                if [[ ${c_ext[kid]} != "$common_ext" ]]; then common_ext=; break; fi
+            done
+            if [[ $common_ext ]]; then stats+=", all $common_ext"; fi
+        fi
+        local shown=$merged
+        if [[ $shown == *[[:cntrl:]]* ]]; then printf -v shown '%q' "$shown"; fi
+        printf '%s%s%s%s/%s %s(%s)%s\n' "$prefix" "$connector" \
+            "$folder_color" "$shown" "$reset" "$gray" "$stats" "$reset"
+        if (( c_depth >= 0 && level >= c_depth )); then
+            # Depth cap: summarise what is hidden, unless every child is
+            # a one-line single-file chain, which costs no depth.
+            local hidden_dirs=0 hidden_files=0 all_chains=1 probe
+            local -a probe_kids=()
+            for kid in "${kids[@]}"; do
+                if (( c_is_file[kid] )); then
+                    hidden_files=$((hidden_files + 1))
+                    all_chains=0
+                else
+                    hidden_dirs=$((hidden_dirs + 1))
+                    probe=$kid
+                    while :; do
+                        read -r -a probe_kids <<< "${c_kids[probe]}"
+                        if (( ${#probe_kids[@]} == 1 )) && (( ! c_is_file[${probe_kids[0]}] )); then
+                            probe=${probe_kids[0]}
+                        else
+                            break
+                        fi
+                    done
+                    read -r -a probe_kids <<< "${c_kids[probe]}"
+                    if (( directories_only || ${#probe_kids[@]} != 1 || ! c_is_file[${probe_kids[0]}] )); then
+                        all_chains=0
+                    fi
+                fi
+            done
+            if (( all_chains && ${#kids[@]} )); then
+                _dsa_compact_render "$current" "$prefix$continuation" "$((level + 1))"
+            elif (( hidden_dirs || hidden_files )); then
+                local parts=
+                if (( hidden_dirs == 1 )); then parts='1 directory'
+                elif (( hidden_dirs > 1 )); then parts="$hidden_dirs directories"; fi
+                if (( hidden_files == 1 )); then parts+="${parts:+, }1 file"
+                elif (( hidden_files > 1 )); then parts+="${parts:+, }$hidden_files files"; fi
+                printf '%s%s╰── %s... %s%s\n' "$prefix" "$continuation" \
+                    "$gray" "$parts" "$reset"
+            fi
+        else
+            _dsa_compact_render "$current" "$prefix$continuation" "$((level + 1))"
+        fi
+    done
+    if (( ${#files[@]} )); then
+        _dsa_compact_grid "$prefix" "${files[@]}"
+    fi
+}
+
+_dsa_compact() {
+    local -a rel_paths=() sizes=() line_counts=()
+    local path name part i id parent_id
+    # File list: git's view inside a repo (tracked + untracked,
+    # gitignore respected), else a plain walk. Either way codemap's
+    # never-scan directory names are skipped at any depth.
+    if command -v git >/dev/null 2>&1 &&
+        [[ $(command git rev-parse --is-inside-work-tree 2>/dev/null) == true ]]; then
+        mapfile -d '' -t rel_paths < <(
+            command git ls-files -z --cached --others --exclude-standard -- . 2>/dev/null |
+                command sort -zf
+        )
+    else
+        local -a prune=()
+        for name in .git node_modules vendor .codemap .docmap testdata Pods \
+            build DerivedData .idea .vscode __pycache__ .DS_Store venv \
+            .venv .env .pytest_cache .mypy_cache .ruff_cache .coverage \
+            htmlcov .tox dist .next .nuxt target .gradle .cargo \
+            .dart_tool .grammar-build grammars; do
+            prune+=(-name "$name" -o)
+        done
+        unset 'prune[-1]'
+        mapfile -d '' -t rel_paths < <(
+            command find . \( "${prune[@]}" \) -prune -o \
+                \( -type f -o -type l \) -print0 2>/dev/null |
+                command sort -zf
+        )
+        for i in "${!rel_paths[@]}"; do rel_paths[i]=${rel_paths[i]#./}; done
+    fi
+    # Apply exclusions / isolation and drop vanished entries.
+    local -a kept_paths=() parts=()
+    local skip pattern
+    for path in "${rel_paths[@]}"; do
+        [[ $path ]] || continue
+        [[ -e $path || -L $path ]] || continue
+        IFS=/ read -r -a parts <<< "$path"
+        skip=0
+        for ((i = 0; i < ${#parts[@]} - 1; i++)); do
+            part=${parts[i]}
+            if _dsa_compact_ignored_dir "$part"; then skip=1; break; fi
+            for pattern in "${excluded_dir_globs[@]}"; do
+                if [[ $part == $pattern ]]; then skip=1; break 2; fi
+            done
+            for pattern in "${excluded_dir_regexes[@]}"; do
+                if [[ $part =~ $pattern ]]; then skip=1; break 2; fi
+            done
+        done
+        if (( skip )); then continue; fi
+        name=${parts[-1]}
+        for pattern in "${excluded_file_regexes[@]}"; do
+            if [[ $name =~ $pattern ]]; then skip=1; break; fi
+        done
+        if (( skip )); then continue; fi
+        if (( ${#isolate_patterns[@]} )) && ! _dsa_isolate_match "$name"; then
+            continue
+        fi
+        kept_paths+=("$path")
+    done
+    rel_paths=("${kept_paths[@]}")
+    # Codemap's auto filter: keep the top five code extensions plus
+    # every recognised source extension, drop noise directories
+    # (fixtures, coverage, ...) and bulk binary assets. -a disables it
+    # and shows all types; an explicit -is replaces it.
+    local auto_note=
+    if (( ! show_hidden && ! ${#isolate_patterns[@]} && ${#rel_paths[@]} )); then
+        local -A code_ext_counts=() only_exts=() noise_ext_counts=()
+        local -a noise_dirs_found=()
+        local ext_lower
+        for path in "${rel_paths[@]}"; do
+            name=${path##*/}
+            ext_lower=
+            if [[ $name == *.* ]]; then ext_lower=${name##*.}; ext_lower=${ext_lower,,}; fi
+            case $ext_lower in
+                ''|md|txt|json|lock|sum|mod|csv|xml|svg|png|jpg|jpeg|gif|                ico|woff|woff2|ttf|eot|map|license|log|jsonl|pid|tmp|bak|                out|cache|swp|gitignore|gitattributes|editorconfig|otf|                pdf|mp3|mp4|zip) ;;
+                *) code_ext_counts[$ext_lower]=$(( ${code_ext_counts[$ext_lower]:-0} + 1 )) ;;
+            esac
+            case $ext_lower in
+                png|jpg|gif|pdf|otf|ttf|mp3|mp4|zip)
+                    noise_ext_counts[$ext_lower]=$(( ${noise_ext_counts[$ext_lower]:-0} + 1 )) ;;
+            esac
+            IFS=/ read -r -a parts <<< "$path"
+            for ((i = 0; i < ${#parts[@]} - 1 && i < 2; i++)); do
+                case ${parts[i]} in
+                    Carthage|coverage|fixtures|__snapshots__|.xcassets)
+                        case " ${noise_dirs_found[*]} " in
+                            *" ${parts[i]} "*) ;;
+                            *) noise_dirs_found+=("${parts[i]}") ;;
+                        esac ;;
+                esac
+            done
+        done
+        if (( ${#code_ext_counts[@]} )); then
+            local -a ext_rows=()
+            for ext_lower in "${!code_ext_counts[@]}"; do
+                ext_rows+=("${code_ext_counts[$ext_lower]}"$'\t'"$ext_lower")
+            done
+            mapfile -t ext_rows < <(
+                printf '%s\n' "${ext_rows[@]}" |
+                    LC_ALL=C command sort -t $'\t' -k1,1nr -k2,2
+            )
+            for i in "${!ext_rows[@]}"; do
+                ext_lower=${ext_rows[i]#*$'\t'}
+                case $ext_lower in
+                    go|py|js|jsx|mjs|cjs|ts|tsx|mts|cts|rs|rb|c|h|cpp|hpp|                    cc|java|swift|dart|sh|bash|bats|kt|kts|cs|php|lua|                    scala|sc|ex|exs|sol|cue) only_exts[$ext_lower]=1 ;;
+                    *) if (( i < 5 )); then only_exts[$ext_lower]=1; fi ;;
+                esac
+            done
+        fi
+        local -a noise_exts_found=()
+        for ext_lower in "${!noise_ext_counts[@]}"; do
+            if (( noise_ext_counts[$ext_lower] >= 10 )); then
+                noise_exts_found+=(".$ext_lower")
+            fi
+        done
+        if (( ${#only_exts[@]} || ${#noise_dirs_found[@]} || ${#noise_exts_found[@]} )); then
+            local -a filtered=()
+            for path in "${rel_paths[@]}"; do
+                name=${path##*/}
+                ext_lower=
+                if [[ $name == *.* ]]; then ext_lower=${name##*.}; ext_lower=${ext_lower,,}; fi
+                if (( ${#only_exts[@]} )) && [[ ! -v only_exts[$ext_lower] ]]; then
+                    continue
+                fi
+                skip=0
+                IFS=/ read -r -a parts <<< "$path"
+                for ((i = 0; i < ${#parts[@]} - 1; i++)); do
+                    for pattern in "${noise_dirs_found[@]}"; do
+                        if [[ ${parts[i]} == "$pattern" ]]; then skip=1; break 2; fi
+                    done
+                done
+                if (( skip )); then continue; fi
+                filtered+=("$path")
+            done
+            if (( ${#filtered[@]} < ${#rel_paths[@]} )); then
+                auto_note='auto filter:'
+                if (( ${#only_exts[@]} )); then
+                    local -a only_list=()
+                    mapfile -t only_list < <(printf '%s\n' "${!only_exts[@]}" | LC_ALL=C command sort)
+                    auto_note+=' only '
+                    for i in "${!only_list[@]}"; do
+                        if (( i )); then auto_note+=','; fi
+                        auto_note+=${only_list[i]}
+                    done
+                fi
+                if (( ${#noise_dirs_found[@]} || ${#noise_exts_found[@]} )); then
+                    local -a exclude_list=("${noise_dirs_found[@]}" "${noise_exts_found[@]}")
+                    auto_note+=' exclude '
+                    for i in "${!exclude_list[@]}"; do
+                        if (( i )); then auto_note+=','; fi
+                        auto_note+=${exclude_list[i]}
+                    done
+                fi
+                auto_note+='; dsa -c -a shows all types'
+            fi
+            rel_paths=("${filtered[@]}")
+        fi
+    fi
+    # Sizes in batched stat calls, line counts in batched wc calls for
+    # files up to 2MB (codemap's bound); labels appear at 100+ lines.
+    local -a batch=()
+    local offset budget
+    for ((offset = 0; offset < ${#rel_paths[@]}; )); do
+        batch=()
+        budget=0
+        while (( offset + ${#batch[@]} < ${#rel_paths[@]} && budget < 6000 )); do
+            batch+=("${rel_paths[offset + ${#batch[@]}]}")
+            budget=$((budget + ${#batch[-1]} + 1))
+        done
+        local -a got=()
+        mapfile -t got < <(command stat -c %s -- "${batch[@]}" 2>/dev/null)
+        if (( ${#got[@]} == ${#batch[@]} )); then
+            sizes+=("${got[@]}")
+        else
+            for path in "${batch[@]}"; do sizes+=(0); done
+        fi
+        offset=$((offset + ${#batch[@]}))
+    done
+    for i in "${!rel_paths[@]}"; do line_counts[i]=0; done
+    local -a countable=() countable_idx=()
+    for i in "${!rel_paths[@]}"; do
+        if [[ -f ${rel_paths[i]} ]] && (( sizes[i] <= 2097152 )); then
+            countable+=("${rel_paths[i]}")
+            countable_idx+=("$i")
+        fi
+    done
+    for ((offset = 0; offset < ${#countable[@]}; )); do
+        batch=()
+        budget=0
+        while (( offset + ${#batch[@]} < ${#countable[@]} && budget < 6000 )); do
+            batch+=("${countable[offset + ${#batch[@]}]}")
+            budget=$((budget + ${#batch[-1]} + 1))
+        done
+        local -a got=()
+        mapfile -t got < <(command wc -l -- "${batch[@]}" 2>/dev/null)
+        # wc adds a total line when given more than one file.
+        if (( ${#batch[@]} > 1 && ${#got[@]} == ${#batch[@]} + 1 )); then
+            unset 'got[-1]'
+        fi
+        if (( ${#got[@]} == ${#batch[@]} )); then
+            for i in "${!batch[@]}"; do
+                local n=${got[i]#"${got[i]%%[![:space:]]*}"}
+                n=${n%%[!0-9]*}
+                if [[ $n =~ ^[0-9]+$ ]]; then
+                    line_counts[${countable_idx[offset + i]}]=$n
+                fi
+            done
+        fi
+        offset=$((offset + ${#batch[@]}))
+    done
+    # Build the node tree. Parents are created before children, so a
+    # reverse pass accumulates counts and sizes.
+    local -a c_name=("${PWD##*/}") c_parent=(-1) c_is_file=(0) c_kids=('')
+    local -a c_size=(0) c_count=(0) c_lines=(0) c_ext=('')
+    local -A dir_id=()
+    dir_id[.]=0
+    local dir_path ext
+    local -A ext_counts=()
+    local total_size=0
+    for i in "${!rel_paths[@]}"; do
+        path=${rel_paths[i]}
+        IFS=/ read -r -a parts <<< "$path"
+        parent_id=0
+        dir_path=
+        for ((id = 0; id < ${#parts[@]} - 1; id++)); do
+            part=${parts[id]}
+            dir_path=${dir_path:+$dir_path/}$part
+            if [[ -v dir_id[$dir_path] ]]; then
+                parent_id=${dir_id[$dir_path]}
+            else
+                c_name+=("$part")
+                c_parent+=("$parent_id")
+                c_is_file+=(0)
+                c_kids+=('')
+                c_size+=(0)
+                c_count+=(0)
+                c_lines+=(0)
+                c_ext+=('')
+                c_kids[parent_id]+="${c_kids[parent_id]:+ }$(( ${#c_name[@]} - 1 ))"
+                parent_id=$(( ${#c_name[@]} - 1 ))
+                dir_id[$dir_path]=$parent_id
+            fi
+        done
+        name=${parts[-1]}
+        ext=
+        if [[ $name == *.* ]]; then ext=.${name##*.}; fi
+        if [[ $ext ]]; then ext_counts[$ext]=$(( ${ext_counts[$ext]:-0} + 1 )); fi
+        c_name+=("$name")
+        c_parent+=("$parent_id")
+        c_is_file+=(1)
+        c_kids+=('')
+        c_size+=("${sizes[i]}")
+        c_count+=(1)
+        c_lines+=("${line_counts[i]}")
+        c_ext+=("$ext")
+        c_kids[parent_id]+="${c_kids[parent_id]:+ }$(( ${#c_name[@]} - 1 ))"
+        total_size=$((total_size + sizes[i]))
+    done
+    for ((id = ${#c_name[@]} - 1; id > 0; id--)); do
+        parent_id=${c_parent[id]}
+        c_count[parent_id]=$((c_count[parent_id] + c_count[id]))
+        c_size[parent_id]=$((c_size[parent_id] + c_size[id]))
+    done
+    # Header panel, codemap style.
+    local c_width=${COLUMNS:-0}
+    if (( c_width <= 0 )); then
+        c_width=$(command tput cols 2>/dev/null) || c_width=80
+        [[ $c_width =~ ^[0-9]+$ ]] || c_width=80
+    fi
+    local size_label stats_line ext_line= root_name=${c_name[0]}
+    _dsa_compact_size "$total_size" size_label
+    stats_line="Files: ${#rel_paths[@]} (after ignore rules and filters) | Size: $size_label"
+    if (( ${#ext_counts[@]} )); then
+        local -a ext_rows=()
+        for ext in "${!ext_counts[@]}"; do
+            ext_rows+=("${ext_counts[$ext]}"$'\t'"$ext")
+        done
+        mapfile -t ext_rows < <(
+            printf '%s\n' "${ext_rows[@]}" |
+                LC_ALL=C command sort -t $'\t' -k1,1nr -k2,2
+        )
+        local -a ext_parts=()
+        for i in "${!ext_rows[@]}"; do
+            if (( i >= 5 )); then break; fi
+            ext_parts+=("${ext_rows[i]#*$'\t'} (${ext_rows[i]%%$'\t'*})")
+        done
+        ext_line='Top Extensions: '
+        for i in "${!ext_parts[@]}"; do
+            if (( i )); then ext_line+=', '; fi
+            ext_line+=${ext_parts[i]}
+        done
+    fi
+    local inner=64
+    if (( ${#stats_line} + 4 > inner )); then inner=$(( ${#stats_line} + 4 )); fi
+    if (( ${#ext_line} + 4 > inner )); then inner=$(( ${#ext_line} + 4 )); fi
+    local title=" $root_name " pad_left pad_right dashes
+    if (( ${#title} + 2 > inner )); then inner=$(( ${#title} + 2 )); fi
+    pad_left=$(( (inner - ${#title}) / 2 ))
+    pad_right=$((inner - ${#title} - pad_left))
+    printf -v dashes '%*s' "$pad_left" ''
+    printf '\n╭%s%s' "${dashes// /─}" "$title"
+    printf -v dashes '%*s' "$pad_right" ''
+    printf '%s╮\n' "${dashes// /─}"
+    printf '│ %-*s │\n' "$((inner - 2))" "$stats_line"
+    if [[ $ext_line ]]; then
+        printf '│ %-*s │\n' "$((inner - 2))" "$ext_line"
+    fi
+    printf -v dashes '%*s' "$inner" ''
+    printf '╰%s╯\n' "${dashes// /─}"
+    local shown_root=$root_name
+    if [[ $shown_root == *[[:cntrl:]]* ]]; then printf -v shown_root '%q' "$shown_root"; fi
+    printf '%s%s%s%s/%s\n' "$folder_color" "$shown_root" "$reset" "$gray" "$reset"
+    local c_depth=-1
+    if (( depth_given )); then c_depth=$depth; fi
+    _dsa_compact_render 0 '' 0
+    if [[ $auto_note ]]; then
+        printf '%s%s%s\n' "$gray" "$auto_note" "$reset"
+    fi
+}
+
 _dsa_list() (
     local target=. have_target=0 directories_only=0 literal=0 depth=0 root show_index=0 show_json=0
     local show_size=0 show_lines=0 metrics_module file_color= folder_color= gray= reset=
     local show_hidden=0 show_counts=0 sort_size=0 sort_times=0 sort_arg key pattern ext
+    local compact=0 depth_given=0
     local CDPATH= LC_ALL=C
     local -a indexed_paths=('') sort_keys=() keys=()
     local -a excluded_file_regexes=() excluded_dir_globs=() excluded_dir_regexes=()
@@ -474,6 +1254,7 @@ _dsa_list() (
             case $1 in
                 -h|--help) _dsa_help; return ;;
                 -a) show_hidden=1; shift; continue ;;
+                -c|--compact) compact=1; shift; continue ;;
                 -d) directories_only=1; shift; continue ;;
                 -f) show_counts=1; shift; continue ;;
                 -i) show_index=1; shift; continue ;;
@@ -552,6 +1333,7 @@ _dsa_list() (
                     fi
                     depth=${depth#"${depth%%[!0]*}"}
                     depth=${depth:-0}
+                    depth_given=1
                     if (( ${#depth} > 10 || depth > 2147483647 )); then
                         printf 'dsa: -l maximum is 2147483647\n' >&2
                         return 2
@@ -584,6 +1366,16 @@ _dsa_list() (
         return 1
     fi
 
+    if (( compact )); then
+        if (( show_index || show_json )); then
+            printf 'dsa: -c cannot combine with -i or -j (collapsed entries have no single index)\n' >&2
+            return 2
+        fi
+        if (( show_counts || show_size || show_lines || ${#sort_keys[@]} )); then
+            printf 'dsa: -c already shows counts, sizes and line counts, directories first\n' >&2
+            return 2
+        fi
+    fi
     unset GLOBIGNORE GLOBSORT || return 1
     set +f
     shopt -u dotglob failglob
@@ -597,9 +1389,15 @@ _dsa_list() (
             gray=$'\e[90m'
             reset=$'\e[0m'
         fi
-        root=${PWD##*/}
-        if [[ $root == *[[:cntrl:]]* ]]; then printf -v root '%q' "$root"; fi
-        printf '\n%s%s%s%s/%s\n' "$folder_color" "$root" "$reset" "$gray" "$reset" || return 1
+        if (( ! compact )); then
+            root=${PWD##*/}
+            if [[ $root == *[[:cntrl:]]* ]]; then printf -v root '%q' "$root"; fi
+            printf '\n%s%s%s%s/%s\n' "$folder_color" "$root" "$reset" "$gray" "$reset" || return 1
+        fi
+    fi
+    if (( compact )); then
+        _dsa_compact || return 1
+        return 0
     fi
     _dsa_tree . '' "$depth" "$directories_only" || return 1
     if (( show_json || depth == 0 )); then printf '\n' || return 1; fi
