@@ -36,8 +36,10 @@ Listing options
                  Unlimited depth by default; -l LEVEL caps it and
                  hidden levels are summarised. Combine with
                  --lines for line counts (dark gray, bold white
-                 over 3000 lines). Cannot combine with -i, -j,
-                 -f, -s or -sp.
+                 over 3000 lines), or -i to number entries in
+                 display order (collapsed runs and folded tests
+                 get no number). Cannot combine with -j, -f,
+                 -s or -sp.
   -af, --auto-filter
                  With -c: codemap-style auto filter. Skips temp,
                  fixture, cache, target, node_modules, vendor,
@@ -712,6 +714,8 @@ _dsa_compact_grid() {
         fi
         label=$name
         if [[ $label == *[[:cntrl:]]* ]]; then printf -v label '%q' "$label"; fi
+        _dsa_compact_index "$id"
+        label=$_ci_label$label
         local suffix= suffix_color=$gray
         if (( show_lines )) && [[ -v c_lines[$id] ]]; then
             suffix=" ${c_lines[id]}L"
@@ -808,6 +812,15 @@ _dsa_compact_grid() {
     fi
 }
 
+# Assign the next shared index to a compact node; sets _ci_label.
+_dsa_compact_index() {
+    _ci_label=
+    if (( show_index )); then
+        printf -v _ci_label '[%d] ' "${#indexed_paths[@]}"
+        indexed_paths+=("${PWD%/}/${c_path[$1]}")
+    fi
+}
+
 # Recursive compact renderer. $1 node id, $2 prefix, $3 level of this
 # node's children (root children are level 0). c_depth < 0 = unlimited.
 _dsa_compact_render() {
@@ -852,7 +865,8 @@ _dsa_compact_render() {
                 suffix=" ${c_lines[file_id]}L"
                 if (( c_lines[file_id] > 3000 )); then suffix_color=$bold_white; fi
             fi
-            printf '%s%s%s%s/%s%s%s%s' "$prefix" "$connector" \
+            _dsa_compact_index "$file_id"
+            printf '%s%s%s%s%s/%s%s%s%s' "$prefix" "$connector" "$_ci_label" \
                 "$folder_color" "$merged" "$reset" "$file_color" "$label" "$reset"
             if [[ $suffix ]]; then
                 printf '%s%s%s' "$suffix_color" "$suffix" "$reset"
@@ -862,7 +876,8 @@ _dsa_compact_render() {
         fi
         local shown=$merged
         if [[ $shown == *[[:cntrl:]]* ]]; then printf -v shown '%q' "$shown"; fi
-        printf '%s%s%s%s/%s\n' "$prefix" "$connector" \
+        _dsa_compact_index "$current"
+        printf '%s%s%s%s%s/%s\n' "$prefix" "$connector" "$_ci_label" \
             "$folder_color" "$shown" "$reset"
         if (( c_depth >= 0 && level >= c_depth )); then
             # Depth cap: summarise what is hidden, unless every child is
@@ -1129,7 +1144,7 @@ _dsa_compact() {
     fi
     # Build the node tree. Parents are created before children, so a
     # reverse pass accumulates counts and sizes.
-    local -a c_name=("${PWD##*/}") c_parent=(-1) c_is_file=(0) c_kids=('')
+    local -a c_name=("${PWD##*/}") c_parent=(-1) c_is_file=(0) c_kids=('') c_path=('')
     local -a c_size=(0) c_count=(0) c_lines=(0) c_ext=('')
     local -A dir_id=()
     dir_id[.]=0
@@ -1148,6 +1163,7 @@ _dsa_compact() {
                 parent_id=${dir_id[$dir_path]}
             else
                 c_name+=("$part")
+                c_path+=("$dir_path")
                 c_parent+=("$parent_id")
                 c_is_file+=(0)
                 c_kids+=('')
@@ -1165,6 +1181,7 @@ _dsa_compact() {
         if [[ $name == *.* ]]; then ext=.${name##*.}; fi
         if [[ $ext ]]; then ext_counts[$ext]=$(( ${ext_counts[$ext]:-0} + 1 )); fi
         c_name+=("$name")
+        c_path+=("$path")
         c_parent+=("$parent_id")
         c_is_file+=(1)
         c_kids+=('')
@@ -1325,8 +1342,8 @@ _dsa_list() (
     fi
 
     if (( compact )); then
-        if (( show_index || show_json )); then
-            printf 'dsa: -c cannot combine with -i or -j (collapsed entries have no single index)\n' >&2
+        if (( show_json )); then
+            printf 'dsa: -c cannot combine with -j\n' >&2
             return 2
         fi
         if (( show_counts || show_size || ${#sort_keys[@]} )); then
@@ -1359,6 +1376,7 @@ _dsa_list() (
     fi
     if (( compact )); then
         _dsa_compact || return 1
+        if (( show_index )); then printf '%s\0' "${indexed_paths[@]}" >&3 || return 1; fi
         return 0
     fi
     _dsa_tree . '' "$depth" "$directories_only" || return 1

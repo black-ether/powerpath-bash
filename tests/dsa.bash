@@ -166,6 +166,12 @@ compact_lines=$(COLUMNS=100 dsa -c --lines "$compact_tree")
 [[ $compact_lines == *'main.go 150L'* ]]
 compact_capped=$(COLUMNS=100 dsa -c -l 0 "$compact_tree")
 [[ $compact_capped == *'... 1 directory, 3 files'* ]]
-if dsa -c -i "$compact_tree" 2>/dev/null || dsa -c -j "$compact_tree" 2>/dev/null ||
+COLUMNS=100 dsa -c -i "$compact_tree" > "$sandbox/actual"
+compact_indexed=$(cat "$sandbox/actual")
+[[ $compact_indexed == *'[1] docs/guide.md'* ]]
+[[ ${_asd_paths[1]} == "$compact_tree/docs/guide.md" ]]
+[[ $a1 == "$compact_tree/docs/guide.md" ]]
+[[ $compact_indexed != *'] report-*.md'* ]]
+if dsa -c -j "$compact_tree" 2>/dev/null ||
     dsa -c -s "$compact_tree" 2>/dev/null || dsa -af "$compact_tree" 2>/dev/null; then exit 1; fi
 printf 'dsa tree checks passed\n'

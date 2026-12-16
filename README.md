@@ -195,8 +195,10 @@ temp, fixture, cache, `target`, `node_modules`, `vendor`,
 skipped, only the top code extensions plus recognised source
 extensions are kept, bulk binary assets are dropped, and a footer
 says what was filtered; an explicit `-is` replaces the extension
-part. `-c` cannot combine with `-i`, `-j`, `-f`, `-s` or `-sp`,
-since collapsed entries have no single index.
+part. `-i` numbers the entries in display order (down each grid
+column) and publishes `$aN` as usual; collapsed runs and folded
+tests get no number, since they are not single paths. `-c` cannot
+combine with `-j`, `-f`, `-s` or `-sp`.
 
 `-xf` excludes file names by regex, `-xd` excludes directory names by
 glob, and `-xdr` excludes directory names by regex. Quote patterns and
