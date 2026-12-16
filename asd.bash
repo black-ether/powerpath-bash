@@ -215,7 +215,7 @@ _asd_rank() (
     set -o pipefail
     local mode=$1 i=0 item key= fmt= missing ext hex j byte
     local sort_key=-k2,2 start length jcount reverse=0 numeric=0
-    local -a paths=() timestamps=() missings=() keys=() order=()
+    local -a paths=() timestamps=() missings=() keys=() order=() stat_index=() stat_times=()
     shift
     case $mode in
         dm) fmt=%y ;; dmd) fmt=%y; sort_key=-k2,2r; reverse=1 ;;
@@ -224,10 +224,23 @@ _asd_rank() (
         s) sort_key=-k2,2nr; reverse=1; numeric=1 ;;
     esac
     if [[ -n $fmt || $mode == s ]]; then
-        for item in "$@"; do paths+=("./$item"); done
+        # Broken symlinks and loops have no target to stat; leave their
+        # timestamp empty (listed last) instead of failing whole batches.
+        i=0
+        for item in "$@"; do
+            timestamps+=('')
+            if [[ -e ./$item ]]; then
+                paths+=("./$item")
+                stat_index+=("$i")
+            fi
+            i=$((i + 1))
+        done
+        i=0
         # Batch by command-line length, not count: spawning stat is the
         # expensive part, especially in Git Bash, but Windows command
         # lines must stay well under the ~32k limit.
+        stat_times=("${timestamps[@]}")
+        timestamps=()
         start=0
         while (( start < ${#paths[@]} )); do
             length=0 jcount=0
@@ -239,6 +252,10 @@ _asd_rank() (
             _asd_rank_stat "${fmt:-%s}" "$start" "$jcount"
             start=$((start + jcount))
         done
+        for ((j = 0; j < ${#paths[@]}; j++)); do
+            stat_times[stat_index[j]]=${timestamps[j]}
+        done
+        timestamps=("${stat_times[@]}")
     fi
     for item in "$@"; do
         missing=0; key=
@@ -306,10 +323,11 @@ _asd_rank() (
 # The first record is the optional size; the last empty record confirms
 # collection completed. An incomplete read cannot overwrite shell state.
 _asd_read_directory() (
+    set -o pipefail
     local LC_ALL=C CDPATH=
     local dest=$1 hidden=$2 files=$3 dirs=$4 mode=$5 sizes=$6
-    local -a names=() ranked=()
-    local item record i size= missing_time=0 data
+    local -a names=() ranked=() all=() found=() find_args=()
+    local item record i size= missing_time=0 data find_fmt= find_key=
     unset GLOBIGNORE GLOBSORT || return 1
     set +f
     shopt -u dotglob failglob nocaseglob
@@ -317,7 +335,42 @@ _asd_read_directory() (
     if (( hidden )); then shopt -s dotglob; fi
     builtin cd -- "$dest" >/dev/null || return 1
     [[ -r . && -x . ]] || return 1
-    for item in *; do
+    all=(*)
+    case $mode in
+        dm) find_fmt='0\t%T@\t%f\0'; find_key=-k2,2n ;;
+        dmd) find_fmt='0\t%T@\t%f\0'; find_key=-k2,2nr ;;
+        la) find_fmt='0\t%A@\t%f\0'; find_key=-k2,2n ;;
+        lad) find_fmt='0\t%A@\t%f\0'; find_key=-k2,2nr ;;
+    esac
+    if [[ -n $find_fmt ]] && (( ${#all[@]} > 64 )); then
+        # Large timestamp-sorted listing: one find process emits
+        # missing-flag, epoch time and name per entry; sort orders them
+        # (name breaks ties, matching glob order) and sed strips the
+        # metadata, leaving NUL-framed names. Broken symlinks are the
+        # -type l entries under -L and sort last, as with stat -L.
+        # Output is buffered and sentinel-checked: if find fails (e.g.
+        # a symlink loop), fall through to the glob+stat path below.
+        find_args=(-L . -maxdepth 1 -mindepth 1)
+        if (( ! hidden )); then find_args+=('!' -name '.*'); fi
+        if (( dirs && ! files )); then find_args+=(-type d); fi
+        if (( files && ! dirs )); then find_args+=('!' -type d); fi
+        mapfile -d '' -t found < <(
+            command find "${find_args[@]}" \
+                \( \( -type l -printf '1\t0\t%f\0' \) -o \( -printf "$find_fmt" \) \) 2>/dev/null |
+                LC_ALL=C command sort -z -t $'\t' -k1,1n "$find_key" -k3 |
+                command sed -z 's/^[^\t]*\t[^\t]*\t//' &&
+                printf '\0'
+        )
+        if (( ${#found[@]} )) && [[ ${found[${#found[@]}-1]} == '' ]]; then
+            unset 'found[${#found[@]}-1]'
+            if (( sizes )); then size=$(_asd_du_bytes . 2>/dev/null) || size=?; fi
+            printf '%s\0' "$size" || return 1
+            if (( ${#found[@]} )); then printf '%s\0' "${found[@]}" || return 1; fi
+            printf '\0'
+            return 0
+        fi
+    fi
+    for item in "${all[@]}"; do
         if [[ -d ./$item ]]; then
             if (( dirs )); then names+=("$item"); fi
         elif (( files )); then names+=("$item")

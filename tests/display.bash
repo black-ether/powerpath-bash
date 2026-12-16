@@ -214,18 +214,29 @@ STAT
     : > "$root/stat.log"
     REAL_STAT="$real_stat" STAT_LOG="$root/stat.log" PATH="$PWD/mock-bin:$PATH" asd >"$root/list"
     equal "${#_asd_paths[@]}" 132
-    # Batched by command-line length: one stat for all 131 short names.
-    equal "$(grep -c '^stat$' "$root/stat.log")" 1
+    # Large timestamp listings go through find+sort+sed: no stat at all.
+    equal "$(grep -c '^stat$' "$root/stat.log" || true)" 0
     verify_index
-    # One broken symlink must not lose entries or force per-item stat:
-    # the failed batch splits and retries around the bad entry.
+    # A broken symlink is listed last, still without stat.
     ln -s missing-target broken-link
     : > "$root/stat.log"
     REAL_STAT="$real_stat" STAT_LOG="$root/stat.log" PATH="$PWD/mock-bin:$PATH" asd >"$root/list"
     equal "${#_asd_paths[@]}" 133
+    equal "${_asd_paths[132]}" "$PWD/broken-link"
+    equal "$(grep -c '^stat$' "$root/stat.log" || true)" 0
+    verify_index
+    # A symlink loop makes find fail; the listing must fall back to the
+    # glob+stat path and still show every entry, loops last.
+    ln -s loop2 loop1
+    ln -s loop1 loop2
+    : > "$root/stat.log"
+    REAL_STAT="$real_stat" STAT_LOG="$root/stat.log" PATH="$PWD/mock-bin:$PATH" asd >"$root/list"
+    equal "${#_asd_paths[@]}" 135
+    equal "${_asd_paths[134]}" "$PWD/loop2"
     local stat_calls
     stat_calls=$(grep -c '^stat$' "$root/stat.log")
-    (( stat_calls <= 20 )) || fail "broken symlink caused $stat_calls stat calls"
+    (( stat_calls >= 1 && stat_calls <= 20 )) ||
+        fail "loop fallback caused $stat_calls stat calls"
     verify_index
 }
 invalid_flags_do_not_move() {
@@ -245,6 +256,6 @@ run 'opening a file uses exactly the displayed path and does not cd' opens_exact
 run 'Git Bash delegates an exact Windows path to the native opener (mocked)' windows_dispatch
 run 'plain listings avoid recursive sizing; -s and -sort s opt in' sizes_opt_in
 run 'creation-time sort reports unknown timestamps and puts them last' creation_unknown_last
-run 'default timestamp lookup batches stat calls without losing entries' timestamp_batching
+run 'large timestamp listing uses find, falls back on symlink loops' timestamp_batching
 run 'invalid options leave the working directory unchanged' invalid_flags_do_not_move
 printf '1..%d\n' "$count"
