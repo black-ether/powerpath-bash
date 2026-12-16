@@ -737,6 +737,8 @@ _dsa_compact_grid() {
             suffix=" ${c_lines[id]}L"
             if (( c_lines[id] > 3000 )); then suffix_color=$bold_white; fi
         fi
+        _dsa_bin_suffix "$id"
+        suffix+=$_bin_suffix
         count=${tests_of[$name]:-0}
         if (( count == 1 )); then
             suffix+=' (+1 test)'
@@ -839,6 +841,30 @@ _dsa_compact_index() {
 
 # Recursive compact renderer. $1 node id, $2 prefix, $3 level of this
 # node's children (root children are level 0). c_depth < 0 = unlimited.
+# With '-is bin', binaries carry their size as a gray suffix
+# (gev 8.4 MB); nothing else gets one. Sets _bin_suffix.
+_dsa_bin_suffix() {
+    _bin_suffix=
+    (( bin_isolated )) || return 0
+    local -a saved_patterns=("${isolate_patterns[@]}")
+    isolate_patterns=('@bin')
+    if _dsa_isolate_match "${c_name[$1]}" "${c_path[$1]}"; then
+        local bytes=${c_size[$1]:-0} unit=0 whole tenth
+        local -a units=(B KB MB GB TB)
+        while (( bytes >= 1024 && unit < ${#units[@]} - 1 )); do
+            bytes=$((bytes / 1024)); unit=$((unit + 1))
+        done
+        if (( unit == 0 )); then
+            _bin_suffix=" ${c_size[$1]:-0} B"
+        else
+            whole=$(( ${c_size[$1]:-0} / (1024 ** unit) ))
+            tenth=$(( (${c_size[$1]:-0} % (1024 ** unit)) * 10 / (1024 ** unit) ))
+            _bin_suffix=" $whole.$tenth ${units[unit]}"
+        fi
+    fi
+    isolate_patterns=("${saved_patterns[@]}")
+}
+
 _dsa_compact_render() {
     local node=$1 prefix=$2 level=$3
     local -a dirs=() files=() kids=()
@@ -881,6 +907,8 @@ _dsa_compact_render() {
                 suffix=" ${c_lines[file_id]}L"
                 if (( c_lines[file_id] > 3000 )); then suffix_color=$bold_white; fi
             fi
+            _dsa_bin_suffix "$file_id"
+            suffix+=$_bin_suffix
             _dsa_compact_index "$file_id"
             printf '%s%s%s%s%s/%s%s%s%s' "$prefix" "$connector" "$_ci_label" \
                 "$folder_color" "$merged" "$reset" "$file_color" "$label" "$reset"
@@ -1103,8 +1131,20 @@ _dsa_compact() {
             rel_paths=("${filtered[@]}")
         fi
     fi
+    local bin_isolated=0 pattern
+    for pattern in "${isolate_patterns[@]}"; do
+        if [[ $pattern == '@bin' ]]; then bin_isolated=1; fi
+    done
     if (( ! show_lines )); then
         for i in "${!rel_paths[@]}"; do sizes[i]=0; line_counts[i]=0; done
+        # '-is bin' shows each binary's size; stat only the binaries.
+        if (( bin_isolated )); then
+            for i in "${!rel_paths[@]}"; do
+                if _dsa_isolate_match "${rel_paths[i]##*/}" "${rel_paths[i]}"; then
+                    sizes[i]=$(command stat -c %s -- "${rel_paths[i]}" 2>/dev/null || printf 0)
+                fi
+            done
+        fi
     fi
     # Line counts only with --lines: sizes in batched stat calls to
     # bound wc to files up to 2MB, counts in batched wc calls.
