@@ -71,6 +71,13 @@ fixed_columns() {
     _asd_visual_width $'a\xf0\x9f\x98\x80b' width; equal "$width" 4
     _asd_visual_width $'e\xcc\x81x' width; equal "$width" 2
     _asd_visual_width 'plain-ascii' width; equal "$width" 11
+    # -f layout: full names in ls-style variable-width columns.
+    local -a full_cells=('1  averylongname' '2  b' '3  c' '4  d')
+    local -a cell_lengths=(16 4 4 4)
+    equal "$(_asd_print_full_columns 22 "${full_cells[@]}")" \
+        $'1  averylongname  3  c\n2  b              4  d'
+    equal "$(_asd_print_full_columns 10 "${full_cells[@]}")" \
+        $'1  averylongname\n2  b\n3  c\n4  d'
 }
 modified_default() {
     touch a-old z-new

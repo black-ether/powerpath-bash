@@ -390,7 +390,9 @@ asd "$HOME"    # navigate directly to a directory
 
 In a terminal, `asd` uses up to four equal-width columns, fills each column
 from top to bottom, and shows a file and folder count below the listing.
-Long names are shortened to fit. Piped or redirected output uses one
+Long names are shortened to fit; `asd -f` (or `--full`) shows full names
+in `ls`-style variable-width columns using the whole terminal width.
+Piped or redirected output uses one
 entry per line. The default order is **last modified, newest first**. Each
 successful listing replaces the numbered list. An indexed folder changes the current directory
 and shows a fresh list; an indexed file opens with the default application and
@@ -405,6 +407,7 @@ translated between `/c/...` and `/mnt/c/...` path forms automatically.
 
 ```bash
 asd -a                 # include hidden entries this time
+asd -f                 # full names, ls-style columns
 asd -df 0              # hide files; saved across sessions
 asd -dd 0              # hide directories; saved across sessions
 asd -df 1 -dd 1        # restore both

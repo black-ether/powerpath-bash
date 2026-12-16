@@ -33,6 +33,8 @@ Listing options
   -c INDEX       Copy the file or folder at INDEX to the clipboard
                  (paste into Explorer/Finder/file manager).
   -a             Include dot-prefixed entries for this listing.
+  -f, --full     Show full names, arranged in ls-style variable-width
+                 columns using the whole terminal width.
   -df 0|1        Hide or show files. This setting persists across sessions.
   -dd 0|1        Hide or show directories. This setting persists across sessions.
   -sort MODE     Change the sort order for this listing.
@@ -55,6 +57,7 @@ Examples
   asd -c 3
   asd -- 3
   asd -a -sort n ./project
+  asd -f
   asd -s --lines
   asd -df 1 -dd 1
 
@@ -581,6 +584,79 @@ _asd_print_columns() {
     done
 }
 
+# ls-style layout for -f: full names, as many variable-width columns as
+# fit the terminal, filled top to bottom. Uses the caller's
+# cell_lengths; falls back to measuring stripped cells like
+# _asd_print_columns when they do not match.
+_asd_print_full_columns() {
+    local width=$1
+    shift
+    local count=$# cols rows actual row col i total min_len len
+    local cell visible rest cells_wide
+    local -a cells=("$@") lengths=() col_widths=()
+    if (( count == 0 )); then return 0; fi
+    if declare -p cell_lengths >/dev/null 2>&1 && (( ${#cell_lengths[@]} == count )); then
+        lengths=("${cell_lengths[@]}")
+    else
+        for cell in "$@"; do
+            visible=$cell
+            while [[ $visible == *$'\e['* ]]; do
+                rest=${visible#*$'\e['}
+                visible=${visible%%$'\e['*}${rest#*m}
+            done
+            _asd_visual_width "$visible" cells_wide
+            lengths+=("$cells_wide")
+        done
+    fi
+    if [[ ! $width =~ ^[1-9][0-9]*$ ]]; then width=0; fi
+    min_len=${lengths[0]}
+    for len in "${lengths[@]}"; do
+        if (( len < min_len )); then min_len=$len; fi
+    done
+    cols=$count
+    if (( width > 0 )); then
+        cols=$(((width + 2) / (min_len + 2)))
+        if (( cols > count )); then cols=$count; fi
+        if (( cols < 1 )); then cols=1; fi
+    else
+        cols=1
+    fi
+    while (( cols > 1 )); do
+        rows=$(((count + cols - 1) / cols))
+        actual=$(((count + rows - 1) / rows))
+        col_widths=()
+        total=0
+        for ((col = 0; col < actual; col++)); do
+            len=0
+            for ((row = 0; row < rows; row++)); do
+                i=$((col * rows + row))
+                if (( i < count && lengths[i] > len )); then len=${lengths[i]}; fi
+            done
+            col_widths+=("$len")
+            total=$((total + len))
+        done
+        total=$((total + 2 * (actual - 1)))
+        if (( total <= width )); then break; fi
+        cols=$((cols - 1))
+    done
+    if (( cols == 1 )); then
+        rows=$count
+        actual=1
+        col_widths=("${lengths[0]}")
+    fi
+    for ((row = 0; row < rows; row++)); do
+        for ((col = 0; col < actual; col++)); do
+            i=$((col * rows + row))
+            if (( i >= count )); then break; fi
+            printf '%s' "${cells[i]}"
+            if (( col + 1 < actual && i + rows < count )); then
+                printf '%*s' "$((col_widths[col] - lengths[i] + 2))" ''
+            fi
+        done
+        printf '\n'
+    done
+}
+
 asd() {
     if [[ ${1-} == --update && $# == 1 ]]; then
         if declare -F _powerpath_update >/dev/null; then _powerpath_update asd; return; fi
@@ -591,7 +667,7 @@ asd() {
     local entry suffix base end i history_count size= key value config= cell width=
     local bytes lines metrics_label metrics_module file_color= folder_color= gray= reset= entry_color
     local terminal=0 columns=1 slot=0 index_width index_color= display_name name_limit name_width folder_count=0
-    local show_hidden=0 show_size=0 show_lines=0 copy_mode=0 sort_mode=dmd files=1 dirs=1 files_option= dirs_option=
+    local show_hidden=0 show_size=0 show_lines=0 copy_mode=0 full=0 sort_mode=dmd files=1 dirs=1 files_option= dirs_option=
     local CDPATH=
     local -a entries=() records=() cells=() cell_lengths=() measurements=()
 
@@ -603,6 +679,7 @@ asd() {
                 target=$1; literal=1; break ;;
             -h|--help) _asd_help; return ;;
             -a) show_hidden=1 ;;
+            -f|--full) full=1 ;;
             -c) copy_mode=1 ;;
             -s) show_size=1 ;;
             --lines) show_lines=1 ;;
@@ -745,7 +822,7 @@ asd() {
             width=$(command tput cols 2>/dev/null) || width=
         fi
         if [[ $width =~ ^[1-9][0-9]{0,8}$ ]]; then
-            if (( width > 120 )); then width=120; fi
+            if (( ! full && width > 120 )); then width=120; fi
             columns=$((width / 10))
             if (( columns > 4 )); then columns=4; fi
             if (( columns < 1 )); then columns=1; fi
@@ -785,7 +862,7 @@ asd() {
             if [[ $entry == *[[:cntrl:]]* ]]; then printf -v display_name '%q' "$entry"; fi
             name_limit=$((slot - index_width - 2 - ${#suffix} - ${#metrics_label}))
             _asd_visual_width "$display_name" name_width
-            if (( name_limit >= 3 && name_width > name_limit )); then
+            if (( ! full && name_limit >= 3 && name_width > name_limit )); then
                 display_name=${display_name:0:name_limit-2}
                 _asd_visual_width "$display_name" name_width
                 while (( name_width > name_limit - 2 )); do
@@ -805,7 +882,9 @@ asd() {
         fi
         cells+=("$cell")
     done
-    if (( ! terminal )) || ! _asd_print_columns "$columns" "$slot" "${cells[@]}"; then
+    if (( terminal && full )); then
+        if (( ${#cells[@]} )); then _asd_print_full_columns "$width" "${cells[@]}"; fi
+    elif (( ! terminal )) || ! _asd_print_columns "$columns" "$slot" "${cells[@]}"; then
         if (( ${#cells[@]} )); then printf '  %s\n' "${cells[@]}"; fi
     fi
     if (( terminal )); then
