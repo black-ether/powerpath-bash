@@ -32,7 +32,9 @@ Listing options
                  (+1 test)). No counts, sizes or summary header.
                  Inside a git repo the file list is git's (tracked
                  + untracked, .gitignore respected); elsewhere it
-                 is a plain walk. Dot-directories are included.
+                 is a plain walk. Dot-directories are included;
+                 -a also includes gitignored files (target/ and
+                 friends), which are otherwise left out.
                  Unlimited depth by default; -l LEVEL caps it and
                  hidden levels are summarised. Combine with
                  --lines for line counts (dark gray, bold white
@@ -929,12 +931,14 @@ _dsa_compact() {
     local -a rel_paths=() sizes=() line_counts=()
     local path name part i id parent_id
     # File list: git's view inside a repo (tracked + untracked,
-    # gitignore respected), else a plain walk. Either way codemap's
-    # never-scan directory names are skipped at any depth.
+    # gitignore respected; -a also includes gitignored files such as
+    # target/), else a plain walk.
     if command -v git >/dev/null 2>&1 &&
         [[ $(command git rev-parse --is-inside-work-tree 2>/dev/null) == true ]]; then
+        local -a git_list_args=(ls-files -z --cached --others)
+        if (( ! show_hidden )); then git_list_args+=(--exclude-standard); fi
         mapfile -d '' -t rel_paths < <(
-            command git ls-files -z --cached --others --exclude-standard -- . 2>/dev/null |
+            command git "${git_list_args[@]}" -- . 2>/dev/null |
                 command sort -zf
         )
     else

@@ -178,6 +178,16 @@ compact_indexed=$(cat "$sandbox/actual")
 [[ ${_asd_paths[1]} == "$compact_tree/docs/guide.md" ]]
 [[ $a1 == "$compact_tree/docs/guide.md" ]]
 [[ $compact_indexed != *'] report-*.md'* ]]
+if command -v git >/dev/null 2>&1; then
+    git_tree=$sandbox/git-compact
+    mkdir -p "$git_tree/target/debug" "$git_tree/src"
+    printf 'target/\n' > "$git_tree/.gitignore"
+    printf 'fn main() {}\n' > "$git_tree/src/main.rs"
+    printf 'bin\n' > "$git_tree/target/debug/app.exe"
+    git -C "$git_tree" init -q
+    [[ $(COLUMNS=100 dsa -c "$git_tree") != *'target'* ]]
+    [[ $(COLUMNS=100 dsa -c -a "$git_tree") == *'target/debug/app.exe'* ]]
+fi
 if dsa -c -j "$compact_tree" 2>/dev/null ||
     dsa -c -s "$compact_tree" 2>/dev/null || dsa -af "$compact_tree" 2>/dev/null; then exit 1; fi
 printf 'dsa tree checks passed\n'

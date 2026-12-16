@@ -186,7 +186,8 @@ line, runs of similarly named siblings collapsed (`report-*.md ×4`),
 and test files folded into the file they test (`helper.go (+1
 test)`). No counts, sizes or header. Inside a git repo the file list
 is git's (tracked plus untracked, `.gitignore` respected); elsewhere
-it is a plain walk, and dot-directories are included. Depth is
+it is a plain walk, and dot-directories are included; `-a` also
+includes gitignored files such as `target/`, otherwise left out. Depth is
 unlimited by default; `-l LEVEL` caps it and summarises hidden
 levels. `--lines` adds line counts in dark gray, bold white over
 3000 lines. `-af` / `--auto-filter` opts into codemap's auto filter:
