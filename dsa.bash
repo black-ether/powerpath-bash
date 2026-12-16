@@ -54,7 +54,9 @@ Listing options
                  -is '*.md' (quote it), -is .md, or -is md, plus the
                  folders leading to them. Repeat to isolate several
                  types, or pass a comma list: -is '*.md,*.py'.
-                 Matching is case-insensitive.
+                 Matching is case-insensitive. '-is bin' isolates
+                 binaries: exe/dll/so/dylib/bin plus extensionless
+                 executable files (Linux/macOS).
   -s             Show file sizes and recursive folder sizes.
   --lines        Show file newline counts as L<number>, like wc -l.
   -h, --help     Show this help.
@@ -219,7 +221,10 @@ _dsa_json_string() {
 # -is PATTERN isolates entries whose name matches a glob, case-insensitively:
 # '*.md', '.md' and 'md' all mean Markdown files. A dotted word without
 # glob characters ('README.md') matches that exact name. Repeat -is to
-# isolate several types. Patterns live in the caller's isolate_patterns.
+# isolate several types. '-is bin' is special: binary artifacts by
+# extension (exe, dll, so, dylib, bin) plus extensionless executable
+# files, which is how Linux/macOS binaries appear. Patterns live in
+# the caller's isolate_patterns.
 _dsa_isolate_add() {
     local raw=${1,,} pattern added=0
     local -a parts=()
@@ -229,6 +234,7 @@ _dsa_isolate_add() {
         pattern=${pattern%"${pattern##*[![:blank:]]}"}
         if [[ -z $pattern ]]; then continue; fi
         case $pattern in
+            bin) isolate_patterns+=('@bin') ;;
             *[*?[]*) isolate_patterns+=("$pattern") ;;
             .*) isolate_patterns+=("*$pattern") ;;
             *.*) isolate_patterns+=("$pattern") ;;
@@ -240,9 +246,17 @@ _dsa_isolate_add() {
 }
 
 _dsa_isolate_match() {
-    local name=${1,,} pattern
+    local name=${1,,} path=${2-} pattern
     for pattern in "${isolate_patterns[@]}"; do
-        if [[ $name == $pattern ]]; then return 0; fi
+        if [[ $pattern == '@bin' ]]; then
+            case $name in
+                *.exe|*.dll|*.so|*.dylib|*.bin) return 0 ;;
+                *.*) ;;
+                *) if [[ -n $path && -f $path && -x $path ]]; then return 0; fi ;;
+            esac
+        elif [[ $name == $pattern ]]; then
+            return 0
+        fi
     done
     return 1
 }
@@ -268,7 +282,7 @@ _dsa_isolate_has_match() {
             for pattern in "${excluded_dir_regexes[@]}"; do
                 if [[ $name =~ $pattern ]]; then continue 2; fi
             done
-            if _dsa_isolate_match "$name"; then
+            if _dsa_isolate_match "$name" "$entry"; then
                 isolate_cache[$key]=0
                 return 0
             fi
@@ -281,7 +295,7 @@ _dsa_isolate_has_match() {
             for pattern in "${excluded_file_regexes[@]}"; do
                 if [[ $name =~ $pattern ]]; then continue 2; fi
             done
-            if _dsa_isolate_match "$name"; then
+            if _dsa_isolate_match "$name" "$entry"; then
                 isolate_cache[$key]=0
                 return 0
             fi
@@ -353,7 +367,7 @@ _dsa_tree() {
             for pattern in "${excluded_dir_regexes[@]}"; do
                 if [[ $name =~ $pattern ]]; then continue 2; fi
             done
-            if (( ${#isolate_patterns[@]} )) && ! _dsa_isolate_match "$name"; then
+            if (( ${#isolate_patterns[@]} )) && ! _dsa_isolate_match "$name" "$entry"; then
                 if [[ -L $entry ]] || ! _dsa_isolate_has_match "$entry" "$depth"; then
                     continue
                 fi
@@ -363,7 +377,7 @@ _dsa_tree() {
             for pattern in "${excluded_file_regexes[@]}"; do
                 if [[ $name =~ $pattern ]]; then continue 2; fi
             done
-            if (( ${#isolate_patterns[@]} )) && ! _dsa_isolate_match "$name"; then
+            if (( ${#isolate_patterns[@]} )) && ! _dsa_isolate_match "$name" "$entry"; then
                 continue
             fi
         fi
@@ -985,7 +999,7 @@ _dsa_compact() {
             if [[ $name =~ $pattern ]]; then skip=1; break; fi
         done
         if (( skip )); then continue; fi
-        if (( ${#isolate_patterns[@]} )) && ! _dsa_isolate_match "$name"; then
+        if (( ${#isolate_patterns[@]} )) && ! _dsa_isolate_match "$name" "$path"; then
             continue
         fi
         kept_paths+=("$path")

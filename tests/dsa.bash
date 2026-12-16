@@ -184,9 +184,15 @@ if command -v git >/dev/null 2>&1; then
     printf 'target/\n' > "$git_tree/.gitignore"
     printf 'fn main() {}\n' > "$git_tree/src/main.rs"
     printf 'bin\n' > "$git_tree/target/debug/app.exe"
+    printf 'bin\n' > "$git_tree/target/debug/app"
+    chmod +x "$git_tree/target/debug/app"
     git -C "$git_tree" init -q
     [[ $(COLUMNS=100 dsa -c "$git_tree") != *'target'* ]]
-    [[ $(COLUMNS=100 dsa -c -a "$git_tree") == *'target/debug/app.exe'* ]]
+    git_all=$(COLUMNS=100 dsa -c -a "$git_tree")
+    [[ $git_all == *'target/debug/'* && $git_all == *'app.exe'* ]]
+    bin_out=$(COLUMNS=100 dsa -c -a -is bin "$git_tree")
+    [[ $bin_out == *'target/debug/'* && $bin_out == *'app.exe'* && $bin_out == *'app '* ]]
+    [[ $bin_out != *'main.rs'* ]]
 fi
 if dsa -c -j "$compact_tree" 2>/dev/null ||
     dsa -c -s "$compact_tree" 2>/dev/null || dsa -af "$compact_tree" 2>/dev/null; then exit 1; fi

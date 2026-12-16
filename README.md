@@ -175,7 +175,10 @@ even with `-d` and follow the same hidden-entry visibility as the listing.
 `-is PATTERN` isolates entries whose name matches a glob (`-is '*.md'`,
 `-is .md` and `-is md` are equivalent), keeping the folders that lead to
 them in a tree; repeat it or pass a comma list (`-is '*.md,*.py'`)
-to isolate several types.
+to isolate several types. `-is bin` is special: it isolates binaries —
+`exe`/`dll`/`so`/`dylib`/`bin` by extension, plus extensionless
+executable files, which is how Linux/macOS binaries appear (so
+`dsa -c -a -is bin` finds the built binary in a gitignored `target/`).
 
 `-c` / `--compact` renders a clean, concise whole-repo tree modelled
 on [codemap](https://github.com/JordanCoin/codemap)'s orientation

@@ -39,6 +39,8 @@ Listing options
                  -is '*.md' (quote it), -is .md, or -is md. Repeat to
                  isolate several types, or pass a comma list:
                  -is '*.md,*.py'. Matching is case-insensitive.
+                 '-is bin' isolates binaries: exe/dll/so/dylib/bin
+                 plus extensionless executable files (Linux/macOS).
   -df 0|1        Hide or show files. This setting persists across sessions.
   -dd 0|1        Hide or show directories. This setting persists across sessions.
   -sort MODE     Change the sort order for this listing.
@@ -183,7 +185,10 @@ _asd_du_bytes() {
 # -is PATTERN isolates entries whose name matches a glob, case-insensitively:
 # '*.md', '.md' and 'md' all mean Markdown files. A dotted word without
 # glob characters ('README.md') matches that exact name. Repeat -is to
-# isolate several types. Patterns live in the caller's isolate_patterns.
+# isolate several types. '-is bin' is special: binary artifacts by
+# extension (exe, dll, so, dylib, bin) plus extensionless executable
+# files, which is how Linux/macOS binaries appear. Patterns live in
+# the caller's isolate_patterns.
 _asd_isolate_add() {
     local raw=${1,,} pattern added=0
     local -a parts=()
@@ -193,6 +198,7 @@ _asd_isolate_add() {
         pattern=${pattern%"${pattern##*[![:blank:]]}"}
         if [[ -z $pattern ]]; then continue; fi
         case $pattern in
+            bin) isolate_patterns+=('@bin') ;;
             *[*?[]*) isolate_patterns+=("$pattern") ;;
             .*) isolate_patterns+=("*$pattern") ;;
             *.*) isolate_patterns+=("$pattern") ;;
@@ -204,9 +210,17 @@ _asd_isolate_add() {
 }
 
 _asd_isolate_match() {
-    local name=${1,,} pattern
+    local name=${1,,} path=${2-} pattern
     for pattern in "${isolate_patterns[@]}"; do
-        if [[ $name == $pattern ]]; then return 0; fi
+        if [[ $pattern == '@bin' ]]; then
+            case $name in
+                *.exe|*.dll|*.so|*.dylib|*.bin) return 0 ;;
+                *.*) ;;
+                *) if [[ -n $path && -f $path && -x $path ]]; then return 0; fi ;;
+            esac
+        elif [[ $name == $pattern ]]; then
+            return 0
+        fi
     done
     return 1
 }
@@ -845,7 +859,7 @@ asd() {
     if (( ${#isolate_patterns[@]} )); then
         filtered=()
         for entry in "${entries[@]}"; do
-            if _asd_isolate_match "$entry"; then filtered+=("$entry"); fi
+            if _asd_isolate_match "$entry" "$destination/$entry"; then filtered+=("$entry"); fi
         done
         entries=("${filtered[@]}")
     fi
