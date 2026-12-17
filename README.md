@@ -466,7 +466,16 @@ asd -sort n            # alphabetical for this listing
 asd -s                 # show entry sizes and the current folder's total
 asd --lines            # show newline counts for displayed files
 asd -sort s            # largest first; measures visible folders recursively
+asd -mf README.md 30 2 # exact-name files modified in the last 30s, 2 levels down
+asd -mfd docs 60       # exact-name folders modified in the last 60s
 ```
+
+`-mf NAME [SECONDS [DEPTH]]` finds files named exactly `NAME`
+(case-sensitive) under the current directory, modified within
+`SECONDS` (0 or omitted = any age), searching `DEPTH` levels down
+(0 or omitted = current directory only); `-mfd` is the same for
+folders. Results are numbered newest first with their age, so
+`asd INDEX` and `$aINDEX` work on them. `.git` is never searched.
 
 | Sort modes | Order |
 | --- | --- |

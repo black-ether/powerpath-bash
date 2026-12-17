@@ -265,6 +265,27 @@ isolate_type() {
     equal "${#_asd_paths[@]}" 4
     if asd -is 2>/dev/null; then fail '-is without pattern succeeded'; fi
 }
+match_exact_name() {
+    mkdir -p a/b docs .git
+    touch README.md a/README.md a/b/README.md readme.md .git/README.md
+    touch -d '10 minutes ago' a/README.md
+    asd -mf README.md >"$root/list"
+    equal "${#_asd_paths[@]}" 2
+    equal "${_asd_paths[1]}" "$PWD/README.md"
+    asd -mf README.md 30 2 >"$root/list"
+    equal "${#_asd_paths[@]}" 3
+    equal "$a2" "$PWD/README.md"
+    grep -q 'a/b/README.md' "$root/list" || fail '-mf depth search missed nested file'
+    asd -mf readme.md >"$root/list"
+    equal "${#_asd_paths[@]}" 2
+    asd -mfd docs >"$root/list"
+    equal "${#_asd_paths[@]}" 2
+    asd -mfd README.md >"$root/list"
+    equal "${#_asd_paths[@]}" 1
+    if asd -mf 2>/dev/null; then fail '-mf without name succeeded'; fi
+    if asd -mf README.md x 2>/dev/null; then fail '-mf bad seconds succeeded'; fi
+    if asd -mf a/b 2>/dev/null; then fail '-mf path name succeeded'; fi
+}
 invalid_flags_do_not_move() {
     local before=$PWD
     mkdir dir
@@ -284,5 +305,6 @@ run 'plain listings avoid recursive sizing; -s and -sort s opt in' sizes_opt_in
 run 'creation-time sort reports unknown timestamps and puts them last' creation_unknown_last
 run 'large timestamp listing uses find, falls back on symlink loops' timestamp_batching
 run '-is isolates a file type, quoted or shell-expanded' isolate_type
+run '-mf/-mfd exact-name search with age and depth' match_exact_name
 run 'invalid options leave the working directory unchanged' invalid_flags_do_not_move
 printf '1..%d\n' "$count"

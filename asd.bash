@@ -41,6 +41,14 @@ Listing options
                  -is '*.md,*.py'. Matching is case-insensitive.
                  '-is bin' isolates binaries: exe/dll/so/dylib/bin
                  plus extensionless executable files (Linux/macOS).
+  -mf NAME [SECONDS [DEPTH]]
+                 Find files named exactly NAME (case-sensitive) in the
+                 current directory, modified within SECONDS (0 or
+                 omitted = any age), searching DEPTH levels down
+                 (0 or omitted = current directory only). Newest
+                 first, numbered like a listing: asd -mf README.md 30 2
+  -mfd NAME [SECONDS [DEPTH]]
+                 Same, for folders: asd -mfd docs 60 1
   -df 0|1        Hide or show files. This setting persists across sessions.
   -dd 0|1        Hide or show directories. This setting persists across sessions.
   -sort MODE     Change the sort order for this listing.
@@ -707,7 +715,82 @@ _asd_print_full_columns() {
     done
 }
 
+# Exact-name search: asd -mf NAME [SECONDS [DEPTH]] for files,
+# -mfd for folders. Case-sensitive basename match under the current
+# directory; SECONDS keeps only entries modified within that many
+# seconds (0 or omitted = any age), DEPTH searches that many levels
+# down (0 or omitted = current directory only). Results are a
+# numbered listing, newest first, so asd INDEX and $aINDEX work.
+_asd_match_search() {
+    local kind=$1 name=${2-} seconds=${3:-0} depth=${4:-0}
+    local type=f label=file
+    if [[ $kind == -mfd ]]; then type=d; label=folder; fi
+    if [[ -z $name || $name == */* ]]; then
+        printf 'asd: %s expects an exact %s name, e.g. asd %s README.md 30 2\n' \
+            "$kind" "$label" "$kind" >&2
+        return 2
+    fi
+    if [[ $seconds == *[!0-9]* || $depth == *[!0-9]* ]]; then
+        printf 'asd: %s seconds and depth must be whole numbers, e.g. asd %s %s 30 2\n' \
+            "$kind" "$kind" "$name" >&2
+        return 2
+    fi
+    local -a find_args=(. -maxdepth $((depth + 1))
+        -name .git -type d -prune -o
+        \( -type "$type" -o \( -type l -xtype "$type" \) \)
+        -name "$name")
+    if (( seconds > 0 )); then
+        find_args+=(-newermt "-$seconds seconds")
+    fi
+    find_args+=(-printf '%T@\t%p\0')
+    local -a records=()
+    mapfile -d '' -t records < <(
+        command find "${find_args[@]}" 2>/dev/null |
+            LC_ALL=C command sort -z -rn
+    )
+    _asd_paths=('')
+    _asd_index_source=asd
+    local base=${PWD%/} record rel age i=0
+    local file_color= folder_color= index_color= gray= reset= color=
+    if [[ -t 1 && ${TERM-} != dumb && -z ${NO_COLOR-} ]]; then
+        file_color=$'\e[32m'
+        folder_color=$'\e[1;32m'
+        _asd_load_colors
+        index_color=$'\e[36m'
+        gray=$'\e[90m'
+        reset=$'\e[0m'
+    fi
+    if [[ $type == d ]]; then color=$folder_color; else color=$file_color; fi
+    if (( ${#records[@]} == 0 )); then
+        _asd_publish_index_vars
+        printf '  (empty)\n'
+        return 0
+    fi
+    for record in "${records[@]}"; do
+        rel=${record#*$'\t'}
+        rel=${rel#./}
+        age=$((EPOCHSECONDS - ${record%%.*}))
+        if (( age < 0 )); then age=0; fi
+        i=$((i + 1))
+        _asd_paths+=("$base/$rel")
+        if [[ $rel == *[[:cntrl:]]* ]]; then printf -v rel '%q' "$rel"; fi
+        printf '  %s%d%s  %s%s%s%s  %s(%ds ago)%s\n' \
+            "$index_color" "$i" "$reset" "$color" "$rel" \
+            "$([[ $type == d ]] && printf /)" "$reset" \
+            "$gray" "$age" "$reset"
+    done
+    _asd_publish_index_vars
+}
+
 asd() {
+    if [[ ${1-} == -mf || ${1-} == -mfd ]]; then
+        if (( $# > 4 )); then
+            printf 'asd: usage: asd %s NAME [SECONDS [DEPTH]]\n' "$1" >&2
+            return 2
+        fi
+        _asd_match_search "$@"
+        return
+    fi
     if [[ ${1-} == --update && $# == 1 ]]; then
         if declare -F _powerpath_update >/dev/null; then _powerpath_update asd; return; fi
         printf 'asd: run install.sh and reload Bash to enable updates\n' >&2
