@@ -337,16 +337,23 @@ _dsa_match_collect() {
         name_esc=${name_esc//\[/\\[}
         find_args=(. -maxdepth $((depth + 1))
             -name .git -type d -prune -o
-            \( -type "$type" -o \( -type l -xtype "$type" \) \)
-            \( -name "$name_esc" -o -name "$name_esc.*" \))
-        if (( seconds > 0 )); then
-            find_args+=(-newermt "-$seconds seconds")
-        fi
+                \( -name "$name_esc" -o -name "$name_esc.*" \))
         find_args+=(-print0)
         mapfile -d '' -t found < <(command find "${find_args[@]}" 2>/dev/null)
+        local now mtime
+        printf -v now '%(%s)T' -1
         for rel in "${found[@]}"; do
             rel=${rel#./}
             [[ $rel && $rel != . ]] || continue
+            if [[ $type == f ]]; then
+                [[ -f $rel ]] || continue
+            else
+                [[ -d $rel ]] || continue
+            fi
+            if (( seconds > 0 )); then
+                mtime=$(command stat -c %Y -- "$rel" 2>/dev/null) || continue
+                if (( now - mtime > seconds )); then continue; fi
+            fi
             match_paths["$rel"]=1
             if [[ $type == d ]]; then matched_dirs["$rel"]=1; fi
             ancestor=$rel

@@ -407,9 +407,12 @@ _asd_read_directory() (
     if [[ -n $find_fmt ]] && (( ${#all[@]} > 64 )); then
         # Large timestamp-sorted listing: one find process emits
         # missing-flag, epoch time and name per entry; sort orders them
-        # (name breaks ties, matching glob order) and sed strips the
-        # metadata, leaving NUL-framed names. Broken symlinks are the
-        # -type l entries under -L and sort last, as with stat -L.
+        # (name breaks ties, matching glob order) and cut strips the
+        # metadata, leaving NUL-framed names. cut is GNU coreutils like
+        # stat/sort (sed -z is not); where GNU find -printf is missing
+        # (e.g. BusyBox) the pipeline fails quietly and falls back below.
+        # Broken symlinks are the -type l entries under -L and sort last,
+        # as with stat -L.
         # Output is buffered and sentinel-checked: if find fails (e.g.
         # a symlink loop), fall through to the glob+stat path below.
         find_args=(-L . -maxdepth 1 -mindepth 1)
@@ -420,7 +423,7 @@ _asd_read_directory() (
             command find "${find_args[@]}" \
                 \( \( -type l -printf '1\t0\t%f\0' \) -o \( -printf "$find_fmt" \) \) 2>/dev/null |
                 LC_ALL=C command sort -z -t $'\t' -k1,1n "$find_key" -k3 |
-                command sed -z 's/^[^\t]*\t[^\t]*\t//' &&
+                command cut -z -f3- 2>/dev/null &&
                 printf '\0'
         )
         if (( ${#found[@]} )) && [[ ${found[${#found[@]}-1]} == '' ]]; then
@@ -743,17 +746,45 @@ _asd_match_search() {
     name_esc=${name_esc//\[/\\[}
     local -a find_args=(. -maxdepth $((depth + 1))
         -name .git -type d -prune -o
-        \( -type "$type" -o \( -type l -xtype "$type" \) \)
         \( -name "$name_esc" -o -name "$name_esc.*" \))
-    if (( seconds > 0 )); then
-        find_args+=(-newermt "-$seconds seconds")
-    fi
-    find_args+=(-printf '%T@\t%p\0')
-    local -a records=()
-    mapfile -d '' -t records < <(
-        command find "${find_args[@]}" 2>/dev/null |
-            LC_ALL=C command sort -z -rn
-    )
+    find_args+=(-print0)
+    local -a found=() records=()
+    mapfile -d '' -t found < <(command find "${find_args[@]}" 2>/dev/null)
+    # Age and ordering from stat (GNU coreutils is a stated
+    # requirement); find -printf/-newermt are not portable to
+    # BusyBox find. Matches are few, so per-match stat is fine.
+    local now mtime found_path
+    printf -v now '%(%s)T' -1
+    for found_path in "${found[@]}"; do
+        if [[ $type == f ]]; then
+            [[ -f $found_path ]] || continue
+        else
+            [[ -d $found_path ]] || continue
+        fi
+        mtime=$(command stat -c %Y -- "$found_path" 2>/dev/null) || continue
+        if (( seconds > 0 && now - mtime > seconds )); then continue; fi
+        records+=("$mtime"$'\t'"$found_path")
+    done
+    # Insertion sort, newest first, path breaks ties; in Bash so
+    # newline-bearing names survive (matches are few).
+    local -a sorted=()
+    local record inserted
+    for record in "${records[@]}"; do
+        inserted=0
+        local -a next_sorted=()
+        for found_path in "${sorted[@]}"; do
+            if (( ! inserted )) && { (( ${record%%$'\t'*} > ${found_path%%$'\t'*} )) ||
+                { (( ${record%%$'\t'*} == ${found_path%%$'\t'*} )) &&
+                  [[ ${record#*$'\t'} < ${found_path#*$'\t'} ]]; }; }; then
+                next_sorted+=("$record")
+                inserted=1
+            fi
+            next_sorted+=("$found_path")
+        done
+        if (( ! inserted )); then next_sorted+=("$record"); fi
+        sorted=("${next_sorted[@]}")
+    done
+    records=("${sorted[@]}")
     _asd_paths=('')
     _asd_index_source=asd
     local base=${PWD%/} record rel age i=0
@@ -775,7 +806,7 @@ _asd_match_search() {
     for record in "${records[@]}"; do
         rel=${record#*$'\t'}
         rel=${rel#./}
-        age=$((EPOCHSECONDS - ${record%%.*}))
+        age=$((now - ${record%%$'\t'*}))
         if (( age < 0 )); then age=0; fi
         i=$((i + 1))
         _asd_paths+=("$base/$rel")

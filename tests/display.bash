@@ -218,11 +218,17 @@ STAT
         printf -v name 'file-%03d' "$i"
         : > "$name"
     done
+    # Large timestamp listings go through find+sort+cut when GNU find
+    # -printf is available: no stat at all. Without it (e.g. BusyBox
+    # find in the Bash 4.4 Alpine image) they fall back to glob+stat.
+    local gnu_find=0
+    if command find . -maxdepth 0 -printf '' >/dev/null 2>&1; then gnu_find=1; fi
     : > "$root/stat.log"
     REAL_STAT="$real_stat" STAT_LOG="$root/stat.log" PATH="$PWD/mock-bin:$PATH" asd >"$root/list"
     equal "${#_asd_paths[@]}" 132
-    # Large timestamp listings go through find+sort+sed: no stat at all.
-    equal "$(grep -c '^stat$' "$root/stat.log" || true)" 0
+    if (( gnu_find )); then
+        equal "$(grep -c '^stat$' "$root/stat.log" || true)" 0
+    fi
     verify_index
     # A broken symlink is listed last, still without stat.
     ln -s missing-target broken-link
@@ -230,7 +236,9 @@ STAT
     REAL_STAT="$real_stat" STAT_LOG="$root/stat.log" PATH="$PWD/mock-bin:$PATH" asd >"$root/list"
     equal "${#_asd_paths[@]}" 133
     equal "${_asd_paths[132]}" "$PWD/broken-link"
-    equal "$(grep -c '^stat$' "$root/stat.log" || true)" 0
+    if (( gnu_find )); then
+        equal "$(grep -c '^stat$' "$root/stat.log" || true)" 0
+    fi
     verify_index
     # A symlink loop makes find fail; the listing must fall back to the
     # glob+stat path and still show every entry, loops last.

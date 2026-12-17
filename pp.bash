@@ -1327,7 +1327,10 @@ pp() {
                 return 1
             fi
             local _pp_run_name=$1 _pp_run_path=$path _pp_run_status=0
-            local _pp_run_start=${EPOCHREALTIME//[.,]/}
+            local _pp_run_start=0
+            if [[ -v EPOCHREALTIME ]]; then
+                _pp_run_start=${EPOCHREALTIME//[.,]/}
+            fi
             shift
             if (( source_run )); then
                 # Run in this shell, so exports and cd persist --
@@ -1337,9 +1340,12 @@ pp() {
             else
                 command bash -- "$_pp_run_path" "$@" || _pp_run_status=$?
             fi
+            local _pp_run_elapsed=0
+            if [[ -v EPOCHREALTIME ]]; then
+                _pp_run_elapsed=$((${EPOCHREALTIME//[.,]/} - _pp_run_start))
+            fi
             _pp_run_feedback "$_pp_run_name" "$_pp_run_path" \
-                "$_pp_run_status" \
-                $((${EPOCHREALTIME//[.,]/} - _pp_run_start))
+                "$_pp_run_status" "$_pp_run_elapsed"
             return "$_pp_run_status" ;;
     esac
 
