@@ -4,6 +4,28 @@
 directories with rounded tree branches. `pp` saves file and directory
 bookmarks. All three can share a numbered listing in the current Bash session.
 
+Highlights:
+
+- **Numbered everything, `$a1`…`$a13` variables** — every listing
+  publishes entry paths, so `rm "$a3"` or `cd "$a2"` just works.
+- **Compact repo tree** — `dsa -c` renders a clean codemap-style tree
+  (chain flattening, column grid, run collapsing, test folding);
+  `--lines` adds line counts, `-af` auto-filters noise, `-i` numbers it.
+- **Isolate by type** — `-is md,py` shows only those files in `asd` and
+  `dsa`; `-is bin` finds binaries (extensionless executables included)
+  with sizes.
+- **Exact-name search** — `-mf README 30 2` finds `README.md` modified
+  in the last 30 seconds, two levels deep; `-mfd` does folders. Works
+  in both `asd` (flat, numbered) and `dsa` (tree, composable).
+- **Configurable colors** — file, folder and bookmark colors in
+  `~/.config/powerpath-bash/colors.conf`.
+- **Command bookmarks that can change your shell** — `pp run --source
+  setp` runs a saved snippet in the current shell, so exports and `cd`
+  persist, with a completion report.
+- **Fast listings** — large directories go through one `find`+`sort`
+  pipeline instead of per-entry `stat`; `asd -f` shows full names in
+  `ls`-style columns.
+
 ## Install
 
 Once release assets are published, run this in Bash to install into your
