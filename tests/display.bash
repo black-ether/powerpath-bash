@@ -267,7 +267,7 @@ isolate_type() {
 }
 match_exact_name() {
     mkdir -p a/b docs .git
-    touch README.md a/README.md a/b/README.md readme.md .git/README.md
+    touch README.md a/README.md a/b/README.md lower.md .git/README.md
     touch -d '10 minutes ago' a/README.md
     touch -d '5 seconds ago' a/b/README.md
     asd -mf README.md >"$root/list"
@@ -278,7 +278,11 @@ match_exact_name() {
     equal "$a1" "$PWD/README.md"
     equal "$a2" "$PWD/a/b/README.md"
     grep -q 'a/b/README.md' "$root/list" || fail '-mf depth search missed nested file'
-    asd -mf readme.md >"$root/list"
+    # Case-sensitive: LOWER.md must not match lower.md (a separate
+    # name, since Windows filesystems fold README/readme together).
+    asd -mf LOWER.md >"$root/list"
+    equal "${#_asd_paths[@]}" 1
+    asd -mf lower >"$root/list"
     equal "${#_asd_paths[@]}" 2
     # Stem match: -mf README finds README.md at any depth, case kept.
     asd -mf README 0 2 >"$root/list"
