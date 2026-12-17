@@ -54,11 +54,21 @@ From one level to a clean whole-repo compact tree, with line
 counts, auto-filter, JSON, and a binary finder (`-is bin`).
 [Guide](docs/dsa.md)
 
-![dsa -c -is "*.rs" --lines — compact tree with line counts](assets/dsa-compact.webp)
+![dsa -c -is "*.rs" --lines -i — compact tree, numbered](assets/dsa-compact.webp)
 
 All three share one numbering — and publish `$a1`, `$a2`, … so any
 command can use an entry by number.
 [How it works](docs/shared-listings.md).
+
+That includes tools PowerPath knows nothing about. Here entry 23
+from the tree above opens straight in
+[gev](https://github.com/black-ether/gev)'s editor:
+
+```bash
+gev open $a23
+```
+
+![gev open $a23 — entry 23 in the gev editor](assets/gev-editor.webp)
 
 Colors are yours: one small
 [`colors.conf`](docs/getting-started.md#colors) for files, folders,
