@@ -66,10 +66,14 @@ and never overwrites it; uninstalling leaves it in place.
 file=green
 folder=bold green
 bookmark=bold green
+#bookmark-file=green
+#bookmark-folder=bold green
 ```
 
 `file` and `folder` color the names in `asd` and `dsa` listings (including
-the `dsa` root folder); `bookmark` colors bookmark names in `pp ls`. A
+the `dsa` root folder); `bookmark` colors bookmark names in `pp ls`,
+and `bookmark-file` / `bookmark-folder` override it for file and
+folder bookmarks separately (unset kinds keep the `bookmark` color). A
 value combines styles — `bold`, `dim`, `italic`, `underline` — with a
 color: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`,
 `white`, or a `bright-` variant such as `bright-blue` (`gray` is

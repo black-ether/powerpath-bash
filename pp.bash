@@ -24,7 +24,7 @@ _pp_usage() {
         '       pp --update    Update and reload pp from the latest release.' \
         'Use asd INDEX to open a bookmark from the latest pp ls.' \
         'After pp ls, $aINDEX is that bookmark path for any command: rm "$a3".' \
-        'Bookmark color: ~/.config/powerpath-bash/colors.conf (bookmark=bold green).' \
+        'Bookmark colors: ~/.config/powerpath-bash/colors.conf (bookmark=, bookmark-file=, bookmark-folder=).' \
         'Set NO_COLOR=1 for plain terminal output.'
 }
 
@@ -35,6 +35,8 @@ _pp_error() { printf 'pp: %s\n' "$*" >&2; }
 #   file=green
 #   folder=bold green
 #   bookmark=bold green
+#   bookmark-file=green
+#   bookmark-folder=bold green
 # Each component carries its own copy of this loader because components
 # update independently. Invalid lines are ignored, keeping the default.
 _pp_color_style() {
@@ -107,6 +109,16 @@ _pp_load_colors() {
             bookmark)
                 if _pp_color_style "$value" style; then
                     printf -v name_color '%s' "$style"
+                fi ;;
+            bookmark-file)
+                if _pp_color_style "$value" style; then
+                    printf -v bookmark_file_color '%s' "$style"
+                    printf -v bookmark_file_set '%s' 1
+                fi ;;
+            bookmark-folder)
+                if _pp_color_style "$value" style; then
+                    printf -v bookmark_folder_color '%s' "$style"
+                    printf -v bookmark_folder_set '%s' 1
                 fi ;;
         esac
     done < "$config"
@@ -1127,12 +1139,13 @@ _pp_shorten() {
 _pp_list() {
     local i index bytes listed_group label shown_path size directory
     local row_color= reset= name_color= gray= name_reset= terminal_width=
+    local bookmark_file_color= bookmark_folder_color= bookmark_file_set= bookmark_folder_set=
     local label_columns path_columns size_columns name_width=4 path_width=4 size_width=4 index_width
     local name_limit path_limit available
     local home=${HOME-}
     home=${home%/}
     local -a groups=(default) listing=() paths=('') labels=() shown_paths=() shown_sizes=()
-    local -a label_widths=() path_widths=()
+    local -a label_widths=() path_widths=() directories=()
     _pp_read || { _pp_error "could not read bookmark store $db"; return 1; }
     if (( all )); then
         for ((i=0; i<${#records[@]}; i+=3)); do
@@ -1156,8 +1169,14 @@ _pp_list() {
             name_color=$'\e[1;32m'
             name_reset=$reset
             _pp_load_colors
+            # bookmark-file / bookmark-folder override bookmark for
+            # that kind of entry; unset kinds keep the bookmark color.
+            if [[ ! $bookmark_file_set ]]; then bookmark_file_color=$name_color; fi
+            if [[ ! $bookmark_folder_set ]]; then bookmark_folder_color=$name_color; fi
             if (( color )); then
                 name_color=$'\e[1m'
+                bookmark_file_color=$name_color
+                bookmark_folder_color=$name_color
                 name_reset=$'\e[22m'
             fi
         fi
@@ -1184,6 +1203,7 @@ _pp_list() {
         _pp_width "$label" label_columns
         _pp_width "$shown_path" path_columns
         labels+=("$label")
+        directories+=("$directory")
         shown_paths+=("$shown_path")
         label_widths+=("$label_columns")
         path_widths+=("$path_columns")
@@ -1237,6 +1257,8 @@ _pp_list() {
             if (( color )) && [[ $reset ]]; then
                 if (( index % 2 )); then row_color=$'\e[36;40m'; else row_color=$'\e[30;106m'; fi
             fi
+            if (( directories[i] )); then name_color=$bookmark_folder_color
+            else name_color=$bookmark_file_color; fi
             printf '%s  %s%*d  %s%s%s%*s  %s%s' "$row_color" "$gray" "$index_width" "$index" \
                 "$name_color" "$label" "$name_reset" "$((name_width - label_columns))" '' "$gray" "$shown_path" || return 1
             if (( sizes )); then

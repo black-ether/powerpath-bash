@@ -59,7 +59,7 @@ printf 'ok - HOME fallback config path\n'
 
 # Terminal listings actually use the configured colors, and NO_COLOR wins.
 if command -v python3 >/dev/null 2>&1 && python3 -c 'import pty' 2>/dev/null; then
-    printf 'file=red\nfolder=bold blue\nbookmark=magenta\n' > "$config"
+    printf 'file=red\nfolder=bold blue\nbookmark=magenta\nbookmark-file=cyan\n' > "$config"
     REPO=$repo SANDBOX=$sandbox python3 - <<'PYEOF' || fail 'pty color checks'
 import fcntl, os, pty, select, struct, subprocess, termios, time
 
@@ -100,8 +100,11 @@ assert b"\x1b[1;34mfolder" in out, out
 out = run(base + "dsa -l 1")
 assert b"\x1b[31mfile.txt" in out, out
 assert b"\x1b[1;34mfolder" in out, out
-out = run(base + "pp add -p . -N treemark >/dev/null; pp ls")
+out = run(base + "pp add -p . -N treemark >/dev/null; pp add -p file.txt -N filemark >/dev/null; pp ls")
+# Folder bookmark keeps bookmark= (magenta); file bookmark uses
+# bookmark-file= (cyan).
 assert b"\x1b[35mtreemark" in out, out
+assert b"\x1b[36mfilemark" in out, out
 out = run(base + "asd", {"NO_COLOR": "1"})
 assert b"\x1b[31m" not in out and b"\x1b[1;34m" not in out, out
 PYEOF

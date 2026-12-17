@@ -198,6 +198,9 @@ if [[ -n $colors_file && ! -e $colors_file && ! -L $colors_file ]]; then
 file=green
 folder=bold green
 bookmark=bold green
+# Optional overrides for pp ls; unset kinds use bookmark= above.
+#bookmark-file=green
+#bookmark-folder=bold green
 COLORS
     # Link instead of move so a file created meanwhile is never replaced.
     if ln -- "$colors_tmp" "$colors_file" 2>/dev/null; then
