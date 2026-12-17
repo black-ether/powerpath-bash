@@ -32,11 +32,29 @@ Details in [Getting started](docs/getting-started.md).
 
 ## The tools
 
-| | |
-| --- | --- |
-| [**asd**](docs/asd.md) | Numbered navigation. Full-name columns, type isolation (`-is md,py`), exact-name search (`-mf README 30 2`). |
-| [**dsa**](docs/dsa.md) | Directory tree. Compact repo view (`-c`), line counts, auto-filter, JSON, binary finder (`-is bin`). |
-| [**pp**](docs/pp.md) | Bookmarks, command snippets (`pp run --source setp`), and verified project tasks. |
+### pp — remembers
+
+Bookmarks for files and folders, command snippets that can change
+your shell (`pp run --source setp`), and verified project tasks.
+File and folder bookmarks get their own colors. [Guide](docs/pp.md)
+
+![pp ls — numbered bookmarks](assets/pp-ls.webp)
+
+### asd — navigates
+
+Numbered listings you act on by number. Full-name columns, type
+isolation (`-is md,py`), exact-name search (`-mf README 30 2`).
+[Guide](docs/asd.md)
+
+![asd 2 — numbered directory listing](assets/asd.webp)
+
+### dsa — shows the tree
+
+From one level to a clean whole-repo compact tree, with line
+counts, auto-filter, JSON, and a binary finder (`-is bin`).
+[Guide](docs/dsa.md)
+
+![dsa -c -is "*.rs" --lines — compact tree with line counts](assets/dsa-compact.webp)
 
 All three share one numbering — and publish `$a1`, `$a2`, … so any
 command can use an entry by number.
