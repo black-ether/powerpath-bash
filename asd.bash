@@ -752,7 +752,7 @@ _asd_match_search() {
     local -a records=()
     mapfile -d '' -t records < <(
         command find "${find_args[@]}" 2>/dev/null |
-            LC_ALL=C command sort -z -rn
+            LC_ALL=C command sort -z -t $'\t' -k1,1rn -k2,2
     )
     _asd_paths=('')
     _asd_index_source=asd

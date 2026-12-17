@@ -269,12 +269,14 @@ match_exact_name() {
     mkdir -p a/b docs .git
     touch README.md a/README.md a/b/README.md readme.md .git/README.md
     touch -d '10 minutes ago' a/README.md
+    touch -d '5 seconds ago' a/b/README.md
     asd -mf README.md >"$root/list"
     equal "${#_asd_paths[@]}" 2
     equal "${_asd_paths[1]}" "$PWD/README.md"
     asd -mf README.md 30 2 >"$root/list"
     equal "${#_asd_paths[@]}" 3
-    equal "$a2" "$PWD/README.md"
+    equal "$a1" "$PWD/README.md"
+    equal "$a2" "$PWD/a/b/README.md"
     grep -q 'a/b/README.md' "$root/list" || fail '-mf depth search missed nested file'
     asd -mf readme.md >"$root/list"
     equal "${#_asd_paths[@]}" 2
