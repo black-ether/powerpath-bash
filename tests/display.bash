@@ -278,6 +278,11 @@ match_exact_name() {
     grep -q 'a/b/README.md' "$root/list" || fail '-mf depth search missed nested file'
     asd -mf readme.md >"$root/list"
     equal "${#_asd_paths[@]}" 2
+    # Stem match: -mf README finds README.md at any depth, case kept.
+    asd -mf README 0 2 >"$root/list"
+    equal "${#_asd_paths[@]}" 4
+    asd -mf READM 0 2 >"$root/list"
+    equal "${#_asd_paths[@]}" 1
     asd -mfd docs >"$root/list"
     equal "${#_asd_paths[@]}" 2
     asd -mfd README.md >"$root/list"

@@ -42,7 +42,8 @@ Listing options
                  '-is bin' isolates binaries: exe/dll/so/dylib/bin
                  plus extensionless executable files (Linux/macOS).
   -mf NAME [SECONDS [DEPTH]]
-                 Find files named exactly NAME (case-sensitive) in the
+                 Find files named NAME or NAME.<ext> (case-sensitive
+                 stem, so -mf README finds README.md) in the
                  current directory, modified within SECONDS (0 or
                  omitted = any age), searching DEPTH levels down
                  (0 or omitted = current directory only). Newest
@@ -735,10 +736,15 @@ _asd_match_search() {
             "$kind" "$kind" "$name" >&2
         return 2
     fi
+    local name_esc=$name
+    name_esc=${name_esc//\\/\\\\}
+    name_esc=${name_esc//\*/\\*}
+    name_esc=${name_esc//\?/\\?}
+    name_esc=${name_esc//\[/\\[}
     local -a find_args=(. -maxdepth $((depth + 1))
         -name .git -type d -prune -o
         \( -type "$type" -o \( -type l -xtype "$type" \) \)
-        -name "$name")
+        \( -name "$name_esc" -o -name "$name_esc.*" \))
     if (( seconds > 0 )); then
         find_args+=(-newermt "-$seconds seconds")
     fi

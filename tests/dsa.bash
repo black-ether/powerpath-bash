@@ -214,6 +214,8 @@ out=$(dsa -mf README.md 30 2 "$match_tree")
 [[ $(grep -c 'README.md' <<< "$out") == 2 ]]
 out=$(dsa -mf README.md 0 2 "$match_tree")
 [[ $(grep -c 'README.md' <<< "$out") == 3 ]]
+out=$(dsa -mf README 0 2 "$match_tree")
+[[ $(grep -c 'README.md' <<< "$out") == 3 && $out != *'readme.md'* ]]
 dsa -i -mf README.md 0 2 "$match_tree" > "$sandbox/actual"
 [[ $a1 == "$match_tree/a" ]]
 out=$(dsa -mf README.md 0 2 -is '*.rs' "$match_tree")

@@ -58,7 +58,8 @@ Listing options
                  binaries: exe/dll/so/dylib/bin plus extensionless
                  executable files (Linux/macOS).
   -mf NAME [SECONDS [DEPTH]]
-                 Show only files named exactly NAME (case-sensitive),
+                 Show only files named NAME or NAME.<ext>
+                 (case-sensitive stem, -mf README finds README.md),
                  modified within SECONDS (0 or omitted = any age),
                  searching DEPTH levels down (0 or omitted = current
                  directory only), plus the folders leading to them:
@@ -329,10 +330,15 @@ _dsa_match_collect() {
     local -a find_args=() found=()
     for spec in "${match_specs[@]}"; do
         IFS=$'\t' read -r type name seconds depth <<< "$spec"
+        local name_esc=$name
+        name_esc=${name_esc//\\/\\\\}
+        name_esc=${name_esc//\*/\\*}
+        name_esc=${name_esc//\?/\\?}
+        name_esc=${name_esc//\[/\\[}
         find_args=(. -maxdepth $((depth + 1))
             -name .git -type d -prune -o
             \( -type "$type" -o \( -type l -xtype "$type" \) \)
-            -name "$name")
+            \( -name "$name_esc" -o -name "$name_esc.*" \))
         if (( seconds > 0 )); then
             find_args+=(-newermt "-$seconds seconds")
         fi
