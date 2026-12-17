@@ -639,6 +639,22 @@ _dsa_compact_run_key() {
     fi
     _rk_key=
     _rk_varied=0
+    # Fast paths for the common shapes; the character loop below is
+    # the general case.
+    if [[ $stem != *[0-9]* ]]; then
+        _rk_key=$stem$ext
+        return 0
+    fi
+    if [[ $stem =~ ^([A-Za-z]{2,})[0-9]+$ ]]; then
+        _rk_varied=1
+        _rk_key=${BASH_REMATCH[1]}'*'$ext
+        return 0
+    fi
+    if [[ $stem =~ ^[A-Za-z0-9]+$ ]]; then
+        _rk_varied=1
+        _rk_key='*'$ext
+        return 0
+    fi
     for ((i = 0; i <= ${#stem}; i++)); do
         char=${stem:i:1}
         if [[ $char == [A-Za-z0-9] ]]; then
@@ -746,6 +762,10 @@ _dsa_compact_grid() {
     local folded=0
     local -A subject_of=()
     for i in "${!ids[@]}"; do
+        case ${names[i]} in
+            *_test.go|test_*.py|*_test.py|*.test.*|*.spec.*) ;;
+            *) continue ;;
+        esac
         if _dsa_compact_test_subject "${names[i]}" "${names[@]}"; then
             subject_of[${ids[i]}]=$_ts_subject
             if [[ $_ts_subject ]]; then
@@ -836,9 +856,13 @@ _dsa_compact_grid() {
     if (( available < 40 )); then available=40; fi
     # Column width: widest + 1, with codemap's outlier allowance.
     local -a sorted_widths=()
-    mapfile -t sorted_widths < <(printf '%s\n' "${widths[@]}" | command sort -rn)
-    local col_width=$((sorted_widths[0] + 1)) limit k
-    if (( ${#sorted_widths[@]} >= 5 && available / col_width < 2 )); then
+    local max_width=0
+    for width in "${widths[@]}"; do
+        if (( width > max_width )); then max_width=$width; fi
+    done
+    local col_width=$((max_width + 1)) limit k
+    if (( ${#widths[@]} >= 5 && available / col_width < 2 )); then
+        mapfile -t sorted_widths < <(printf '%s\n' "${widths[@]}" | command sort -rn)
         limit=$(( ${#sorted_widths[@]} / 10 ))
         if (( limit < 1 )); then limit=1; fi
         for ((k = 1; k <= limit; k++)); do
@@ -867,7 +891,7 @@ _dsa_compact_grid() {
         printf '\n'
         row=$((row + 1))
     }
-    if (( sorted_widths[0] < col_width )); then
+    if (( max_width < col_width )); then
         local rows=$(( (${#items[@]} + cols - 1) / cols )) r col idx
         local -a cells=()
         for ((r = 0; r < rows; r++)); do
@@ -957,7 +981,7 @@ _dsa_compact_render() {
         merged=${c_name[id]}
         current=$id
         while :; do
-            read -r -a kids <<< "${c_kids[current]}"
+            kids=(${c_kids[current]})
             if (( ${#kids[@]} == 1 )) && (( ! c_is_file[${kids[0]}] )); then
                 current=${kids[0]}
                 merged+=/${c_name[current]}
@@ -965,7 +989,7 @@ _dsa_compact_render() {
                 break
             fi
         done
-        read -r -a kids <<< "${c_kids[current]}"
+        kids=(${c_kids[current]})
         if (( ! directories_only && ${#kids[@]} == 1 && c_is_file[${kids[0]}] )); then
             # A directory holding exactly one file is one line.
             local file_id=${kids[0]} label=${c_name[${kids[0]}]}
@@ -1005,14 +1029,14 @@ _dsa_compact_render() {
                     hidden_dirs=$((hidden_dirs + 1))
                     probe=$kid
                     while :; do
-                        read -r -a probe_kids <<< "${c_kids[probe]}"
+                        probe_kids=(${c_kids[probe]})
                         if (( ${#probe_kids[@]} == 1 )) && (( ! c_is_file[${probe_kids[0]}] )); then
                             probe=${probe_kids[0]}
                         else
                             break
                         fi
                     done
-                    read -r -a probe_kids <<< "${c_kids[probe]}"
+                    probe_kids=(${c_kids[probe]})
                     if (( directories_only || ${#probe_kids[@]} != 1 || ! c_is_file[${probe_kids[0]}] )); then
                         all_chains=0
                     fi
@@ -1075,11 +1099,19 @@ _dsa_compact() {
     # Apply exclusions / isolation and drop vanished entries.
     local -a kept_paths=() parts=()
     local skip pattern
+    local need_parts=0
+    if (( auto_filter || ${#excluded_dir_globs[@]} || ${#excluded_dir_regexes[@]} )); then
+        need_parts=1
+    fi
     for path in "${rel_paths[@]}"; do
         [[ $path ]] || continue
         [[ -e $path || -L $path ]] || continue
-        IFS=/ read -r -a parts <<< "$path"
         skip=0
+        if (( need_parts )); then
+            IFS=/ read -r -a parts <<< "$path"
+        else
+            parts=("${path##*/}")
+        fi
         for ((i = 0; i < ${#parts[@]} - 1; i++)); do
             part=${parts[i]}
             if (( auto_filter )) && _dsa_compact_ignored_dir "$part"; then skip=1; break; fi
@@ -1206,7 +1238,6 @@ _dsa_compact() {
         if [[ $pattern == '@bin' ]]; then bin_isolated=1; fi
     done
     if (( ! show_lines )); then
-        for i in "${!rel_paths[@]}"; do sizes[i]=0; line_counts[i]=0; done
         # '-is bin' shows each binary's size; stat only the binaries.
         if (( bin_isolated )); then
             for i in "${!rel_paths[@]}"; do
@@ -1273,14 +1304,33 @@ _dsa_compact() {
     # Build the node tree. Parents are created before children, so a
     # reverse pass accumulates counts and sizes.
     local -a c_name=("${PWD##*/}") c_parent=(-1) c_is_file=(0) c_kids=('') c_path=('')
-    local -a c_size=(0) c_count=(0) c_lines=(0) c_ext=('')
+    local -a c_size=(0) c_lines=(0)
     local -A dir_id=()
     dir_id[.]=0
     local dir_path ext
-    local -A ext_counts=()
-    local total_size=0
+    local prev_dir=$'\x01' prev_parent=0
     for i in "${!rel_paths[@]}"; do
         path=${rel_paths[i]}
+        # Sorted paths share directories with their neighbours:
+        # reuse the parent instead of re-walking components.
+        if [[ $path == */* ]]; then
+            dir_path=${path%/*}
+        else
+            dir_path=
+        fi
+        if [[ $dir_path == "$prev_dir" ]]; then
+            parent_id=$prev_parent
+            name=${path##*/}
+            c_name+=("$name")
+            c_path+=("$path")
+            c_parent+=("$parent_id")
+            c_is_file+=(1)
+            c_kids+=('')
+            c_size+=("${sizes[i]:-0}")
+            c_lines+=("${line_counts[i]:-0}")
+            c_kids[parent_id]+="${c_kids[parent_id]:+ }$(( ${#c_name[@]} - 1 ))"
+            continue
+        fi
         IFS=/ read -r -a parts <<< "$path"
         parent_id=0
         dir_path=
@@ -1296,34 +1346,23 @@ _dsa_compact() {
                 c_is_file+=(0)
                 c_kids+=('')
                 c_size+=(0)
-                c_count+=(0)
                 c_lines+=(0)
-                c_ext+=('')
                 c_kids[parent_id]+="${c_kids[parent_id]:+ }$(( ${#c_name[@]} - 1 ))"
                 parent_id=$(( ${#c_name[@]} - 1 ))
                 dir_id[$dir_path]=$parent_id
             fi
         done
         name=${parts[-1]}
-        ext=
-        if [[ $name == *.* ]]; then ext=.${name##*.}; fi
-        if [[ $ext ]]; then ext_counts[$ext]=$(( ${ext_counts[$ext]:-0} + 1 )); fi
         c_name+=("$name")
         c_path+=("$path")
         c_parent+=("$parent_id")
         c_is_file+=(1)
         c_kids+=('')
-        c_size+=("${sizes[i]}")
-        c_count+=(1)
-        c_lines+=("${line_counts[i]}")
-        c_ext+=("$ext")
+        c_size+=("${sizes[i]:-0}")
+        c_lines+=("${line_counts[i]:-0}")
         c_kids[parent_id]+="${c_kids[parent_id]:+ }$(( ${#c_name[@]} - 1 ))"
-        total_size=$((total_size + sizes[i]))
-    done
-    for ((id = ${#c_name[@]} - 1; id > 0; id--)); do
-        parent_id=${c_parent[id]}
-        c_count[parent_id]=$((c_count[parent_id] + c_count[id]))
-        c_size[parent_id]=$((c_size[parent_id] + c_size[id]))
+        if [[ $path == */* ]]; then prev_dir=${path%/*}; else prev_dir=; fi
+        prev_parent=$parent_id
     done
     local c_width=${COLUMNS:-0}
     if (( c_width <= 0 )); then
