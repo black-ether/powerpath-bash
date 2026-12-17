@@ -196,9 +196,11 @@ if command -v git >/dev/null 2>&1; then
     [[ $bin_out == *'app.exe 1.5 KB'* ]]
     # Extensionless executable: only where the exec bit exists
     # (Git Bash on NTFS has none, and Windows binaries carry .exe).
+    case $(uname -s) in MINGW*|MSYS*|CYGWIN*) ;; *)
     if [[ -x $git_tree/target/debug/app ]]; then
         [[ $bin_out == *'app 1.5 KB'* ]]
-    fi
+    fi ;;
+    esac
 fi
 if dsa -c -j "$compact_tree" 2>/dev/null ||
     dsa -c -s "$compact_tree" 2>/dev/null || dsa -af "$compact_tree" 2>/dev/null; then exit 1; fi
