@@ -17,7 +17,8 @@ _pp_usage() {
         '       pp add [-g GROUP] -i INDEX [-N NAME]' \
         '       pp add [-g GROUP] INDEX NAME    (same as -i INDEX -N NAME)' \
         '       pp add [-g GROUP] -N NAME -c BASH_COMMAND' \
-        '       pp commands [-g GROUP] | pp run [--source] [-g GROUP] NAME [ARG ...]' \
+        '       pp commands [-g GROUP] | pp show [-g GROUP] NAME' \
+        '       pp run [--source] [-g GROUP] NAME [ARG ...]' \
         '       pp task list [--json] | pp task run [--json] NAME [ARG ...]' \
         '       pp ls [-g GROUP] [-s] [--color] | pp ls -a' \
         '       pp remove INDEX | pp rename INDEX NEW_NAME' \
@@ -1310,7 +1311,7 @@ pp() {
     case $action in
         -h|--help|help) _pp_usage; return 0 ;;
         task) _pp_task "$@"; return ;;
-        add|ls|list|remove|rename|commands|run) ;;
+        add|ls|list|remove|rename|commands|run|show) ;;
         *) _pp_usage >&2; return 2 ;;
     esac
 
@@ -1320,7 +1321,7 @@ pp() {
         db=$_pp_checkout_store
     fi
 
-    if [[ $action == commands || $action == run ]]; then
+    if [[ $action == commands || $action == run || $action == show ]]; then
         while (( $# )); do
             case $1 in
                 -g)
@@ -1339,6 +1340,16 @@ pp() {
         commands)
             if (( $# != 0 )); then _pp_usage >&2; return 2; fi
             _pp_list_commands
+            return ;;
+        show)
+            if (( $# != 1 )); then _pp_usage >&2; return 2; fi
+            _pp_command_name "$1" || return
+            path=$(_pp_command_directory "$group")/$1
+            if [[ ! -f $path || ! -r $path || -L $path ]]; then
+                _pp_error "unknown command bookmark: $1"
+                return 1
+            fi
+            command cat -- "$path"
             return ;;
         run)
             if (( $# == 0 )); then _pp_usage >&2; return 2; fi

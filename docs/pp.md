@@ -45,6 +45,7 @@ Bookmarks are stored in `bookmarks` beside `pp.bash` by default. If
 pp add -N git-status -c 'git status --short'
 pp add -N greet -c 'printf "Hello, %s\n" "$1"'
 pp commands
+pp show git-status   # print the saved code
 pp run git-status
 pp run greet "Bash user"
 pp add -g work -N git-status -c 'git status --short --branch'

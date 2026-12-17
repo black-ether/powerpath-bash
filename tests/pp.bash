@@ -67,6 +67,8 @@ grep -Fq -- "$quoted" "$view" || fail 'label did not round-trip'
 
 pp add -N hello -c 'printf "%s\n" "$1" | tr "[:lower:]" "[:upper:]"'
 [[ $(pp commands) == hello ]] || fail 'command bookmark listing'
+[[ $(pp show hello) == *'printf'* ]] || fail 'pp show did not print saved code'
+if pp show missing 2>/dev/null; then fail 'pp show accepted unknown command'; fi
 [[ $(pp run hello 'two words') == 'TWO WORDS' ]] || fail 'bookmarked command lost its arguments'
 [[ $(bash -c 'source "$1"; pp run hello persisted' bash "$repo/pp.bash") == PERSISTED ]] ||
     fail 'command bookmark did not persist across shells'
