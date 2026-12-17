@@ -163,6 +163,8 @@ dsa -sp df,nd         # directories first, then name descending
 dsa -c ./project       # clean concise whole-repo tree
 dsa -c -af ./project   # ...with codemap-style auto filter
 dsa -l 2 -is '*.md'    # show only Markdown entries and their folders
+dsa -mf README.md 30 2 # exact-name files modified in the last 30s, 2 levels down
+dsa -c -mfd docs       # compact tree of the exact-name folder and its contents
 dsa -l 2 -xf '\.log$' -xd 'node_modules' -xdr '^cache-[0-9]+$'
 ```
 
@@ -179,6 +181,13 @@ to isolate several types. `-is bin` is special: it isolates binaries —
 `exe`/`dll`/`so`/`dylib`/`bin` by extension, plus extensionless
 executable files, which is how Linux/macOS binaries appear (so
 `dsa -c -a -is bin` finds the built binary in a gitignored `target/`).
+
+`-mf NAME [SECONDS [DEPTH]]` / `-mfd` are the exact-name counterpart
+(case-sensitive, optional age and search depth, as in `asd`): only
+matches and the folders leading to them stay in the tree, and a
+matched folder keeps its contents. The search depth sets the display
+depth unless `-l` caps it. They combine with `-c`, `-i`, `-j`, `-is`,
+`-af`, `--lines`, `-s`/`-f` and exclusions as an additional filter.
 
 `-c` / `--compact` renders a clean, concise whole-repo tree modelled
 on [codemap](https://github.com/JordanCoin/codemap)'s orientation

@@ -197,4 +197,40 @@ if command -v git >/dev/null 2>&1; then
 fi
 if dsa -c -j "$compact_tree" 2>/dev/null ||
     dsa -c -s "$compact_tree" 2>/dev/null || dsa -af "$compact_tree" 2>/dev/null; then exit 1; fi
+
+# -mf/-mfd exact-name search and flag combinations.
+match_tree=$sandbox/match
+mkdir -p "$match_tree/a/b" "$match_tree/docs/sub" "$match_tree/src"
+printf 'x\n' > "$match_tree/README.md"
+printf 'y\nz\n' > "$match_tree/a/README.md"
+printf 'w\n' > "$match_tree/a/b/README.md"
+touch "$match_tree/readme.md" "$match_tree/docs/guide.md" \
+    "$match_tree/docs/sub/deep.txt" "$match_tree/src/main.rs"
+touch -d '10 minutes ago' "$match_tree/a/README.md"
+out=$(dsa -mf README.md 30 2 "$match_tree")
+[[ $out == *'a/'* && $out == *'b/'* && $out == *'README.md'* ]]
+[[ $out != *'readme.md'* && $out != *'docs'* && $out != *'main.rs'* ]]
+# Age filter drops the 10-minute-old a/README.md: only two matches.
+[[ $(grep -c 'README.md' <<< "$out") == 2 ]]
+out=$(dsa -mf README.md 0 2 "$match_tree")
+[[ $(grep -c 'README.md' <<< "$out") == 3 ]]
+dsa -i -mf README.md 0 2 "$match_tree" > "$sandbox/actual"
+[[ $a1 == "$match_tree/a" ]]
+out=$(dsa -mf README.md 0 2 -is '*.rs' "$match_tree")
+[[ $out != *'README.md'* ]]
+out=$(dsa -mfd docs -l 1 "$match_tree")
+[[ $out == *'docs/'* && $out == *'guide.md'* && $out != *'src'* ]]
+out=$(COLUMNS=100 dsa -c -mf README.md 30 2 "$match_tree")
+[[ $out == *'a/b/README.md'* && $out != *'guide.md'* ]]
+out=$(COLUMNS=100 dsa -c --lines -i -mf README.md 0 2 "$match_tree")
+[[ $out == *'[1]'* && $out == *'2L'* ]]
+out=$(COLUMNS=100 dsa -c -mfd docs "$match_tree")
+[[ $out == *'docs/'* && $out == *'guide.md'* && $out != *'main.rs'* ]]
+out=$(COLUMNS=100 dsa -c -af -mf README.md 0 2 "$match_tree")
+[[ $out == *'README.md'* ]]
+out=$(dsa -j -mf README.md 0 1 "$match_tree")
+[[ $out == *'"Name":"README.md"'* && $out != *'main.rs'* ]]
+out=$(dsa -mf README.md 0 1 -s --lines -f "$match_tree")
+[[ $out == *'L2'* && $out == *'F/D'* ]]
+if dsa -mf 2>/dev/null || dsa -mf a/b "$match_tree" 2>/dev/null; then exit 1; fi
 printf 'dsa tree checks passed\n'

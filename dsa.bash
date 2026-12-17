@@ -57,6 +57,17 @@ Listing options
                  Matching is case-insensitive. '-is bin' isolates
                  binaries: exe/dll/so/dylib/bin plus extensionless
                  executable files (Linux/macOS).
+  -mf NAME [SECONDS [DEPTH]]
+                 Show only files named exactly NAME (case-sensitive),
+                 modified within SECONDS (0 or omitted = any age),
+                 searching DEPTH levels down (0 or omitted = current
+                 directory only), plus the folders leading to them:
+                 dsa -mf README.md 30 2. The search depth also sets
+                 the display depth unless -l caps it. Combines with
+                 -c, -i, -j, -is, -af, --lines and exclusions.
+  -mfd NAME [SECONDS [DEPTH]]
+                 Same, for folders; a matched folder shows its
+                 contents within the display depth.
   -s             Show file sizes and recursive folder sizes.
   --lines        Show file newline counts as L<number>, like wc -l.
   -h, --help     Show this help.
@@ -282,7 +293,8 @@ _dsa_isolate_has_match() {
             for pattern in "${excluded_dir_regexes[@]}"; do
                 if [[ $name =~ $pattern ]]; then continue 2; fi
             done
-            if _dsa_isolate_match "$name" "$entry"; then
+            if _dsa_isolate_match "$name" "$entry" &&
+                _dsa_match_visible "${entry#./}"; then
                 isolate_cache[$key]=0
                 return 0
             fi
@@ -295,13 +307,62 @@ _dsa_isolate_has_match() {
             for pattern in "${excluded_file_regexes[@]}"; do
                 if [[ $name =~ $pattern ]]; then continue 2; fi
             done
-            if _dsa_isolate_match "$name" "$entry"; then
+            if _dsa_isolate_match "$name" "$entry" &&
+                _dsa_match_visible "${entry#./}"; then
                 isolate_cache[$key]=0
                 return 0
             fi
         fi
     done
     isolate_cache[$key]=1
+    return 1
+}
+
+# -mf/-mfd exact-name search, as in asd: case-sensitive basename,
+# optional age in seconds and search depth. Matches are collected
+# once into the caller's match_paths / match_ancestors /
+# matched_dirs sets (relative paths, no ./ prefix); an entry is
+# visible when it is a match, an ancestor of a match, or inside a
+# matched folder. Combines with -is/-af/exclusions as an AND filter.
+_dsa_match_collect() {
+    local spec type name seconds depth rel ancestor
+    local -a find_args=() found=()
+    for spec in "${match_specs[@]}"; do
+        IFS=$'\t' read -r type name seconds depth <<< "$spec"
+        find_args=(. -maxdepth $((depth + 1))
+            -name .git -type d -prune -o
+            \( -type "$type" -o \( -type l -xtype "$type" \) \)
+            -name "$name")
+        if (( seconds > 0 )); then
+            find_args+=(-newermt "-$seconds seconds")
+        fi
+        find_args+=(-print0)
+        mapfile -d '' -t found < <(command find "${find_args[@]}" 2>/dev/null)
+        for rel in "${found[@]}"; do
+            rel=${rel#./}
+            [[ $rel && $rel != . ]] || continue
+            match_paths["$rel"]=1
+            if [[ $type == d ]]; then matched_dirs["$rel"]=1; fi
+            ancestor=$rel
+            while [[ $ancestor == */* ]]; do
+                ancestor=${ancestor%/*}
+                match_ancestors["$ancestor"]=1
+            done
+        done
+    done
+}
+
+_dsa_match_visible() {
+    local rel=$1 ancestor
+    (( ${#match_specs[@]} )) || return 0
+    if [[ ${match_paths["$rel"]+x} || ${match_ancestors["$rel"]+x} ]]; then
+        return 0
+    fi
+    ancestor=$rel
+    while [[ $ancestor == */* ]]; do
+        ancestor=${ancestor%/*}
+        if [[ ${matched_dirs["$ancestor"]+x} ]]; then return 0; fi
+    done
     return 1
 }
 
@@ -367,6 +428,7 @@ _dsa_tree() {
             for pattern in "${excluded_dir_regexes[@]}"; do
                 if [[ $name =~ $pattern ]]; then continue 2; fi
             done
+            if ! _dsa_match_visible "${entry#./}"; then continue; fi
             if (( ${#isolate_patterns[@]} )) && ! _dsa_isolate_match "$name" "$entry"; then
                 if [[ -L $entry ]] || ! _dsa_isolate_has_match "$entry" "$depth"; then
                     continue
@@ -377,6 +439,7 @@ _dsa_tree() {
             for pattern in "${excluded_file_regexes[@]}"; do
                 if [[ $name =~ $pattern ]]; then continue 2; fi
             done
+            if ! _dsa_match_visible "${entry#./}"; then continue; fi
             if (( ${#isolate_patterns[@]} )) && ! _dsa_isolate_match "$name" "$entry"; then
                 continue
             fi
@@ -1027,6 +1090,7 @@ _dsa_compact() {
             if [[ $name =~ $pattern ]]; then skip=1; break; fi
         done
         if (( skip )); then continue; fi
+        if ! _dsa_match_visible "$path"; then continue; fi
         if (( ${#isolate_patterns[@]} )) && ! _dsa_isolate_match "$name" "$path"; then
             continue
         fi
@@ -1038,7 +1102,7 @@ _dsa_compact() {
     # (fixtures, coverage, ...) and bulk binary assets. -a disables it
     # and shows all types; an explicit -is replaces it.
     local auto_note=
-    if (( auto_filter && ! ${#isolate_patterns[@]} && ${#rel_paths[@]} )); then
+    if (( auto_filter && ! ${#isolate_patterns[@]} && ! ${#match_specs[@]} && ${#rel_paths[@]} )); then
         local -A code_ext_counts=() only_exts=() noise_ext_counts=()
         local -a noise_dirs_found=()
         local ext_lower
@@ -1279,8 +1343,9 @@ _dsa_list() (
     local CDPATH= LC_ALL=C
     local -a indexed_paths=('') sort_keys=() keys=()
     local -a excluded_file_regexes=() excluded_dir_globs=() excluded_dir_regexes=()
-    local -a isolate_patterns=()
-    local -A isolate_cache=()
+    local -a isolate_patterns=() match_specs=()
+    local -A isolate_cache=() match_paths=() match_ancestors=() matched_dirs=()
+    local match_depth_max=0
     while (( $# )); do
         if (( ! literal )); then
             case $1 in
@@ -1315,6 +1380,26 @@ _dsa_list() (
                         return 2
                     fi
                     shift 2
+                    continue ;;
+                -mf|-mfd)
+                    local match_kind=$1 match_name=${2-} match_seconds=0 match_depth=0
+                    if [[ -z $match_name || $match_name == */* ]]; then
+                        printf 'dsa: %s expects an exact name, e.g. dsa %s README.md 30 2\n' \
+                            "$match_kind" "$match_kind" >&2
+                        return 2
+                    fi
+                    shift 2
+                    if [[ ${1-} =~ ^[0-9]+$ ]]; then
+                        match_seconds=$1; shift
+                        if [[ ${1-} =~ ^[0-9]+$ ]]; then
+                            match_depth=$1; shift
+                        fi
+                    fi
+                    if [[ $match_kind == -mf ]]; then match_kind=f; else match_kind=d; fi
+                    match_specs+=("$match_kind"$'\t'"$match_name"$'\t'"$match_seconds"$'\t'"$match_depth")
+                    if (( match_depth > match_depth_max )); then
+                        match_depth_max=$match_depth
+                    fi
                     continue ;;
                 -xf|-xd|-xdr)
                     pattern=${2-}
@@ -1399,6 +1484,13 @@ _dsa_list() (
         return 1
     fi
 
+    if (( ${#match_specs[@]} )); then
+        _dsa_match_collect
+        # A search depth implies showing that deep, unless -l caps it.
+        if (( ! depth_given && match_depth_max > depth )); then
+            depth=$match_depth_max
+        fi
+    fi
     if (( compact )); then
         if (( show_json )); then
             printf 'dsa: -c cannot combine with -j\n' >&2
