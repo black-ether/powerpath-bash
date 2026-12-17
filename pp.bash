@@ -1252,6 +1252,29 @@ _pp_list() {
     _pp_publish_index_vars
 }
 
+# Completion report for `pp run`, mirroring the PowerShell version:
+# elapsed time, success/failure, and the snippet that ran. Printed
+# to stderr only on a terminal, so piped output stays clean.
+_pp_run_feedback() {
+    local _pp_name=$1 _pp_path=$2 _pp_status=$3 _pp_elapsed_us=$4
+    local _pp_secs _pp_line
+    [[ -t 2 ]] || return 0
+    printf -v _pp_secs '%d.%03d' \
+        $((_pp_elapsed_us / 1000000)) $(((_pp_elapsed_us % 1000000) / 1000))
+    printf 'Processing complete for command list [%s] in %ss !\n' \
+        "$_pp_name" "$_pp_secs" >&2
+    if (( _pp_status == 0 )); then
+        printf '(1 Succeeded, 0 Failed / 1 processed)\n\n' >&2
+        printf '🟢 #1 (%ss) >\n' "$_pp_secs" >&2
+    else
+        printf '(0 Succeeded, 1 Failed / 1 processed)\n\n' >&2
+        printf '🔴 #1 (%ss, exit %d) >\n' "$_pp_secs" "$_pp_status" >&2
+    fi
+    while IFS= read -r _pp_line || [[ $_pp_line ]]; do
+        printf '    %s\n' "$_pp_line" >&2
+    done < "$_pp_path"
+}
+
 pp() {
     if [[ ${1-} == --update && $# == 1 ]]; then
         if declare -F _powerpath_update >/dev/null; then _powerpath_update pp; return; fi
@@ -1303,16 +1326,21 @@ pp() {
                 _pp_error "unknown command bookmark: $1"
                 return 1
             fi
+            local _pp_run_name=$1 _pp_run_path=$path _pp_run_status=0
+            local _pp_run_start=${EPOCHREALTIME//[.,]/}
             shift
             if (( source_run )); then
                 # Run in this shell, so exports and cd persist --
                 # the PowerShell pp run behaviour for snippets
                 # like setting proxy environment variables.
-                source "$path" "$@"
-                return
+                source "$_pp_run_path" "$@" || _pp_run_status=$?
+            else
+                command bash -- "$_pp_run_path" "$@" || _pp_run_status=$?
             fi
-            command bash -- "$path" "$@"
-            return ;;
+            _pp_run_feedback "$_pp_run_name" "$_pp_run_path" \
+                "$_pp_run_status" \
+                $((${EPOCHREALTIME//[.,]/} - _pp_run_start))
+            return "$_pp_run_status" ;;
     esac
 
     if [[ $action == remove || $action == rename ]]; then

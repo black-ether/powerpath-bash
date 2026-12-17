@@ -88,6 +88,15 @@ pp run setproxy
 pp run --source setproxy
 [[ $PP_TEST_PROXY == http://127.0.0.1:9910 ]] || fail 'pp run --source did not export into the current shell'
 unset PP_TEST_PROXY
+# On a terminal, pp run reports completion like the PowerShell
+# version; piped runs stay silent (asserted by the captures above).
+if command -v script >/dev/null; then
+    feedback=$(script -qec "bash -c 'source \"$repo/pp.bash\"; pp run setproxy'" /dev/null)
+    [[ $feedback == *'Processing complete for command list [setproxy]'* &&
+       $feedback == *'(1 Succeeded, 0 Failed / 1 processed)'* &&
+       $feedback == *'export PP_TEST_PROXY=http://127.0.0.1:9910'* ]] ||
+        fail 'pp run terminal feedback missing'
+fi
 [[ $(pp commands -g work) == hello ]] || fail 'could not list a command group'
 [[ $(pp run -g work hello 'two words') == 'work two words' ]] || fail 'could not run a grouped command'
 [[ $(pp run -g personal hello) == personal ]] || fail 'same name collided across groups'

@@ -319,7 +319,14 @@ the form for environment snippets such as proxy settings:
 ```bash
 pp add -N setp -c 'export HTTP_PROXY=http://127.0.0.1:9910 HTTPS_PROXY=http://127.0.0.1:9910 NO_PROXY=localhost,127.0.0.1'
 pp run --source setp
-``` Saving the same name replaces
+```
+
+On a terminal, `pp run` finishes with a completion report — elapsed
+time, success or failure, and the snippet that ran — like the
+PowerShell version. Piped or redirected runs print no report, so
+captured output stays clean.
+
+Saving the same name replaces
 its code within that group. Commands saved without `-g` use the default
 group. Command bookmarks live in `bookmarks.commands` beside the path
 bookmark store, with named groups under `bookmarks.commands/.groups/`.
