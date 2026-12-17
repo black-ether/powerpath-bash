@@ -183,7 +183,7 @@ if command -v git >/dev/null 2>&1; then
     mkdir -p "$git_tree/target/debug" "$git_tree/src"
     printf 'target/\n' > "$git_tree/.gitignore"
     printf 'fn main() {}\n' > "$git_tree/src/main.rs"
-    printf 'bin\n' > "$git_tree/target/debug/app.exe"
+    head -c 1536 /dev/zero > "$git_tree/target/debug/app.exe"
     head -c 1536 /dev/zero > "$git_tree/target/debug/app"
     chmod +x "$git_tree/target/debug/app"
     git -C "$git_tree" init -q
@@ -191,9 +191,14 @@ if command -v git >/dev/null 2>&1; then
     git_all=$(COLUMNS=100 dsa -c -a "$git_tree")
     [[ $git_all == *'target/debug/'* && $git_all == *'app.exe'* ]]
     bin_out=$(COLUMNS=100 dsa -c -a -is bin "$git_tree")
-    [[ $bin_out == *'target/debug/'* && $bin_out == *'app.exe'* && $bin_out == *'app '* ]]
+    [[ $bin_out == *'target/debug/'* && $bin_out == *'app.exe'* ]]
     [[ $bin_out != *'main.rs'* ]]
-    [[ $bin_out == *'app 1.5 KB'* ]]
+    [[ $bin_out == *'app.exe 1.5 KB'* ]]
+    # Extensionless executable: only where the exec bit exists
+    # (Git Bash on NTFS has none, and Windows binaries carry .exe).
+    if [[ -x $git_tree/target/debug/app ]]; then
+        [[ $bin_out == *'app 1.5 KB'* ]]
+    fi
 fi
 if dsa -c -j "$compact_tree" 2>/dev/null ||
     dsa -c -s "$compact_tree" 2>/dev/null || dsa -af "$compact_tree" 2>/dev/null; then exit 1; fi
