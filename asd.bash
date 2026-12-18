@@ -30,8 +30,11 @@ Navigation
                  an index or an option.
 
 Listing options
-  -c INDEX       Copy the file or folder at INDEX to the clipboard
-                 (paste into Explorer/Finder/file manager).
+  -c INDEX|PATH  Copy the file or folder at INDEX, or at PATH, to
+                 the clipboard (paste into Explorer/Finder/file
+                 manager): asd -c 3, asd -c ./file.txt
+  -cp INDEX|PATH Copy the path itself as text instead:
+                 asd -cp 3, asd -cp ./file.txt
   -a             Include dot-prefixed entries for this listing.
   -f, --full     Show full names, arranged in ls-style variable-width
                  columns using the whole terminal width.
@@ -70,6 +73,8 @@ Examples
   asd ..
   asd 3
   asd -c 3
+  asd -c ./file.txt
+  asd -cp 3
   asd -- 3
   asd -a -sort n ./project
   asd -f
@@ -567,6 +572,39 @@ _asd_copy_to_clipboard() {
     fi
 }
 
+# Copy a path as plain text to the clipboard (paste into a shell,
+# editor, or address bar). Native path form on Windows/WSL.
+_asd_copy_path_text() {
+    local path=$1 win
+    case $OSTYPE in
+        msys*|cygwin*)
+            win=$(command cygpath -aw "$path") || return 1
+            POWERPATH_ASD_COPY_PATH=$win command powershell.exe -NoProfile -NonInteractive -STA -Command \
+                'try { Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Clipboard]::SetText($env:POWERPATH_ASD_COPY_PATH) } catch { Write-Error $_; exit 1 }'
+            return ;;
+        darwin*)
+            printf '%s' "$path" | command pbcopy
+            return ;;
+    esac
+    if [[ -n ${WSL_DISTRO_NAME-}${WSL_INTEROP-} ]] && command -v powershell.exe >/dev/null; then
+        win=$(command wslpath -aw "$path") || return 1
+        WSLENV="POWERPATH_ASD_COPY_PATH${WSLENV:+:$WSLENV}" \
+        POWERPATH_ASD_COPY_PATH=$win command powershell.exe -NoProfile -NonInteractive -STA -Command \
+            'try { Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Clipboard]::SetText($env:POWERPATH_ASD_COPY_PATH) } catch { Write-Error $_; exit 1 }'
+        return
+    fi
+    if [[ -n ${WAYLAND_DISPLAY-} ]] && command -v wl-copy >/dev/null; then
+        printf '%s' "$path" | command wl-copy
+    elif command -v xclip >/dev/null; then
+        printf '%s' "$path" | command xclip -selection clipboard
+    elif command -v xsel >/dev/null; then
+        printf '%s' "$path" | command xsel --clipboard --input
+    else
+        printf 'asd: no clipboard tool found (install wl-copy or xclip)\n' >&2
+        return 1
+    fi
+}
+
 _asd_pad='                    '
 
 # Display width without spawning wc per name (that dominated listings
@@ -837,7 +875,7 @@ asd() {
     local entry suffix base end i history_count size= key value config= cell width= pattern ext
     local bytes lines metrics_label metrics_module file_color= folder_color= gray= reset= entry_color
     local terminal=0 columns=1 slot=0 index_width index_color= display_name name_limit name_width folder_count=0
-    local show_hidden=0 show_size=0 show_lines=0 copy_mode=0 full=0 sort_mode=dmd files=1 dirs=1 files_option= dirs_option=
+    local show_hidden=0 show_size=0 show_lines=0 copy_mode=0 copy_path=0 full=0 sort_mode=dmd files=1 dirs=1 files_option= dirs_option=
     local CDPATH=
     local -a entries=() records=() cells=() cell_lengths=() measurements=() isolate_patterns=() filtered=()
 
@@ -873,6 +911,7 @@ asd() {
                 shift 2
                 continue ;;
             -c) copy_mode=1 ;;
+            -cp|--copy-path) copy_mode=1; copy_path=1 ;;
             -s) show_size=1 ;;
             --lines) show_lines=1 ;;
             -df|-dd)
@@ -894,8 +933,8 @@ asd() {
         shift
     done
 
-    if (( copy_mode )) && { (( literal || ! have_target )) || [[ $target == *[!0-9]* || -z $target ]]; }; then
-        printf 'asd: -c expects an INDEX from the latest listing, e.g. asd -c 1\n' >&2
+    if (( copy_mode && ! have_target )); then
+        printf 'asd: -c expects an INDEX or a path, e.g. asd -c 1 or asd -c ./file.txt\n' >&2
         return 2
     fi
 
@@ -938,11 +977,19 @@ asd() {
                         printf 'asd: not found: %q (your listing may be stale)\n' "$target" >&2
                         return 1
                     fi
-                    if ! _asd_copy_to_clipboard "$target"; then
-                        printf 'asd: could not copy %q to the clipboard\n' "$target" >&2
-                        return 1
+                    if (( copy_path )); then
+                        if ! _asd_copy_path_text "$target"; then
+                            printf 'asd: could not copy path %q to the clipboard\n' "$target" >&2
+                            return 1
+                        fi
+                        printf 'Copied path %s\n' "$target"
+                    else
+                        if ! _asd_copy_to_clipboard "$target"; then
+                            printf 'asd: could not copy %q to the clipboard\n' "$target" >&2
+                            return 1
+                        fi
+                        printf 'Copied %s\n' "$target"
                     fi
-                    printf 'Copied %s\n' "$target"
                     return 0
                 fi
                 if [[ -f $target ]]; then
@@ -957,6 +1004,31 @@ asd() {
 
     if [[ -z $target ]]; then printf 'asd: empty directory argument\n' >&2; return 2; fi
     case $target in /*) destination=$(_asd_translate_path "$target") ;; *) destination=${PWD%/}/$target ;; esac
+    if (( copy_mode )); then
+        # asd -c PATH copies that file/folder; -cp copies its path text.
+        # Normalise ./ and ../ segments via the parent directory.
+        local _copy_dir
+        _copy_dir=$(builtin cd -P -- "${destination%/*}" 2>/dev/null && printf '%s' "$PWD") &&
+            destination=$_copy_dir/${destination##*/}
+        if [[ ! -e $destination && ! -L $destination ]]; then
+            printf 'asd: not found: %q\n' "$target" >&2
+            return 1
+        fi
+        if (( copy_path )); then
+            if ! _asd_copy_path_text "$destination"; then
+                printf 'asd: could not copy path %q to the clipboard\n' "$destination" >&2
+                return 1
+            fi
+            printf 'Copied path %s\n' "$destination"
+        else
+            if ! _asd_copy_to_clipboard "$destination"; then
+                printf 'asd: could not copy %q to the clipboard\n' "$destination" >&2
+                return 1
+            fi
+            printf 'Copied %s\n' "$destination"
+        fi
+        return 0
+    fi
     if [[ ! -d $destination ]]; then
         printf 'asd: directory not found: %q (your listing may be stale)\n' "$target" >&2
         return 1

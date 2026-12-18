@@ -191,7 +191,17 @@ copy_to_clipboard() {
         fail 'asd -c INDEX failed'
     grep -Fq "Copied $root/plain-file" "$root/out.log" ||
         fail "asd -c did not confirm: $(cat "$root/out.log")"
-    if asd -c notanindex 2>/dev/null; then fail 'asd -c accepted non-index'; fi
+    # asd -c PATH copies by path; -cp copies the path text.
+    PATH=$stub:$PATH OSTYPE=linux-gnu WAYLAND_DISPLAY= asd -c ./plain-file > "$root/out.log" ||
+        fail 'asd -c PATH failed'
+    grep -Fq "Copied $root/plain-file" "$root/out.log" ||
+        fail "asd -c PATH did not confirm: $(cat "$root/out.log")"
+    PATH=$stub:$PATH OSTYPE=linux-gnu WAYLAND_DISPLAY= asd -cp ./plain-file > "$root/out.log" ||
+        fail 'asd -cp PATH failed'
+    grep -Fq "Copied path $root/plain-file" "$root/out.log" ||
+        fail "asd -cp did not confirm: $(cat "$root/out.log")"
+    grep -Fq "$root/plain-file" "$CLIP_RECORD" || fail 'asd -cp did not copy path text'
+    if asd -c notanindex 2>/dev/null; then fail 'asd -c accepted missing path'; fi
 }
 run 'copy file/folder to clipboard cross-platform' copy_to_clipboard
 printf '1..%d\n' "$count"

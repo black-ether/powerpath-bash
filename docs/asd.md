@@ -8,6 +8,8 @@ List a directory, then act on entries by number. See also [shared numbered listi
 asd
 asd 1          # enter the folder or open the file shown as 1
 asd -c 1       # copy entry 1 (file or folder) to the clipboard
+asd -c ./file  # copy by path instead of index
+asd -cp 1      # copy entry 1's path as text
 asd ..         # move to the parent directory and list it
 asd -          # go back using asd's recent history
 asd "$HOME"    # navigate directly to a directory
