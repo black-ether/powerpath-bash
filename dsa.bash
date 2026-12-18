@@ -63,7 +63,8 @@ Listing options
                  modified within SECONDS (0 or omitted = any age),
                  searching DEPTH levels down (0 or omitted = current
                  directory only), plus the folders leading to them:
-                 dsa -mf README.md 30 2. The search depth also sets
+                 dsa -mf README.md 30 2; glob NAMEs match as patterns:
+                 dsa -mf '*1f767*' 0 3. The search depth also sets
                  the display depth unless -l caps it. Combines with
                  -c, -i, -j, -is, -af, --lines and exclusions.
   -mfd NAME [SECONDS [DEPTH]]
@@ -330,14 +331,22 @@ _dsa_match_collect() {
     local -a find_args=() found=()
     for spec in "${match_specs[@]}"; do
         IFS=$'\t' read -r type name seconds depth <<< "$spec"
-        local name_esc=$name
-        name_esc=${name_esc//\\/\\\\}
-        name_esc=${name_esc//\*/\\*}
-        name_esc=${name_esc//\?/\\?}
-        name_esc=${name_esc//\[/\\[}
+        local -a name_args=()
+        if [[ $name == *[*?[]* ]]; then
+            # Glob pattern: match the whole name as written,
+            # e.g. -mf '*1f767*' finds names containing 1f767.
+            name_args=(-name "$name")
+        else
+            local name_esc=$name
+            name_esc=${name_esc//\\/\\\\}
+            name_esc=${name_esc//\*/\\*}
+            name_esc=${name_esc//\?/\\?}
+            name_esc=${name_esc//\[/\\[}
+            name_args=(\( -name "$name_esc" -o -name "$name_esc.*" \))
+        fi
         find_args=(. -maxdepth $((depth + 1))
             -name .git -type d -prune -o
-                \( -name "$name_esc" -o -name "$name_esc.*" \))
+                "${name_args[@]}")
         find_args+=(-print0)
         mapfile -d '' -t found < <(command find "${find_args[@]}" 2>/dev/null)
         local now mtime

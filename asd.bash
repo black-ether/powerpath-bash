@@ -51,6 +51,8 @@ Listing options
                  omitted = any age), searching DEPTH levels down
                  (0 or omitted = current directory only). Newest
                  first, numbered like a listing: asd -mf README.md 30 2
+                 A NAME with glob characters matches as a pattern:
+                 asd -mf '*1f767*' 0 3 finds names containing 1f767.
   -mfd NAME [SECONDS [DEPTH]]
                  Same, for folders: asd -mfd docs 60 1
   -df 0|1        Hide or show files. This setting persists across sessions.
@@ -777,14 +779,22 @@ _asd_match_search() {
             "$kind" "$kind" "$name" >&2
         return 2
     fi
-    local name_esc=$name
-    name_esc=${name_esc//\\/\\\\}
-    name_esc=${name_esc//\*/\\*}
-    name_esc=${name_esc//\?/\\?}
-    name_esc=${name_esc//\[/\\[}
+    local -a name_args=()
+    if [[ $name == *[*?[]* ]]; then
+        # Glob pattern: match the whole name as written,
+        # e.g. -mf '*1f767*' finds names containing 1f767.
+        name_args=(-name "$name")
+    else
+        local name_esc=$name
+        name_esc=${name_esc//\\/\\\\}
+        name_esc=${name_esc//\*/\\*}
+        name_esc=${name_esc//\?/\\?}
+        name_esc=${name_esc//\[/\\[}
+        name_args=(\( -name "$name_esc" -o -name "$name_esc.*" \))
+    fi
     local -a find_args=(. -maxdepth $((depth + 1))
         -name .git -type d -prune -o
-        \( -name "$name_esc" -o -name "$name_esc.*" \))
+        "${name_args[@]}")
     find_args+=(-print0)
     local -a found=() records=()
     mapfile -d '' -t found < <(command find "${find_args[@]}" 2>/dev/null)

@@ -45,6 +45,7 @@ asd -s                 # show entry sizes and the current folder's total
 asd --lines            # show newline counts for displayed files
 asd -sort s            # largest first; measures visible folders recursively
 asd -mf README.md 30 2 # exact-name files modified in the last 30s, 2 levels down
+asd -mf '*1f767*' 0 3  # glob pattern: names containing 1f767
 asd -mfd docs 60       # exact-name folders modified in the last 60s
 ```
 

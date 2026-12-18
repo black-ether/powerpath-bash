@@ -20,6 +20,7 @@ dsa -c ./project       # clean concise whole-repo tree
 dsa -c -af ./project   # ...with codemap-style auto filter
 dsa -l 2 -is '*.md'    # show only Markdown entries and their folders
 dsa -mf README.md 30 2 # exact-name files modified in the last 30s, 2 levels down
+dsa -mf '*1f767*' 0 3  # glob pattern: names containing 1f767
 dsa -c -mfd docs       # compact tree of the exact-name folder and its contents
 dsa -l 2 -xf '\.log$' -xd 'node_modules' -xdr '^cache-[0-9]+$'
 ```
