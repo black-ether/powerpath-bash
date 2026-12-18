@@ -1017,8 +1017,11 @@ asd() {
     if (( copy_mode )); then
         # asd -c PATH copies that file/folder; -cp copies its path text.
         # Normalise ./ and ../ segments via the parent directory.
+        # Logical (-L), not physical: cd -P resolves symlinks, so on
+        # Git Bash /tmp/... would come back as /c/Users/.../Temp/...
+        # and -cp would copy a path the user never typed.
         local _copy_dir
-        _copy_dir=$(builtin cd -P -- "${destination%/*}" 2>/dev/null && printf '%s' "$PWD") &&
+        _copy_dir=$(builtin cd -L -- "${destination%/*}" 2>/dev/null && printf '%s' "$PWD") &&
             destination=$_copy_dir/${destination##*/}
         if [[ ! -e $destination && ! -L $destination ]]; then
             printf 'asd: not found: %q\n' "$target" >&2
