@@ -1046,6 +1046,16 @@ _pp_task() (
             fi
             printf '\n'
         done
+        # Surface result lines (test counts etc.) so a quiet success
+        # still carries the numbers an agent would otherwise dig
+        # into the log for. Bounded: last 3 matching lines.
+        local _key_lines
+        _key_lines=$(command grep -aE 'test result:|^[0-9]+ (passed|failed)|tests? (passed|failed)|^error(\[|:)|FAILED|BUILD (SUCCESS|FAILED)' -- "$log" 2>/dev/null | command tail -n 3)
+        if [[ $_key_lines ]]; then
+            while IFS= read -r output; do
+                printf '  Result  %s\n' "$output"
+            done <<< "$_key_lines"
+        fi
         printf '  Log  %s\n' "$log"
         if [[ $log_error ]]; then printf '  Log error  %s\n' "$log_error"; fi
         if (( result != 0 )) && [[ $log_tail ]]; then
