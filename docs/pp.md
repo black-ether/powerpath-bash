@@ -95,6 +95,7 @@ pp task            # concise form: list
 pp task build      # concise form: run
 pp task --stream build   # live output even when piped
 pp task --quiet build    # captured-only output even on a terminal
+pp task run --json --oneshot cargo test   # ad-hoc command, same receipt, no task file
 pp task --help
 ```
 

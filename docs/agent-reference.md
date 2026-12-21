@@ -11,6 +11,7 @@ pp task list --json       # discovery as JSON: name, description, has_check, out
 pp task run build         # run a task; summary + log path printed
 pp task run --json build  # run; stdout is one JSON receipt line
 pp task run build --release   # arguments after NAME pass through untouched
+pp task run --json --oneshot cargo test  # ad-hoc command, same receipt
 ```
 
 Reading the JSON receipt:

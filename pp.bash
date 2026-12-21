@@ -300,6 +300,7 @@ _pp_task_usage() {
     printf '%s\n' \
         'Usage: pp task list [--json]' \
         '       pp task run [--json] [--stream | --quiet] NAME [ARG ...]' \
+        '       pp task run [--json] --oneshot [--] COMMAND [ARG ...]' \
         '       pp task [--json] [--list]            (concise form)' \
         '       pp task [--json] [--stream | --quiet] [--] NAME [ARG ...]' \
         '       pp task --help' \
@@ -314,6 +315,7 @@ _pp_task_usage() {
         '  pp task run build' \
         '  pp task run --json build' \
         '  pp task run build --release   (arguments pass through)' \
+        '  pp task run --json --oneshot cargo test   (ad-hoc, no task file)' \
         'Tasks named list or run: pp task run list / pp task run run.' \
         '' \
         'Task files for a task named build:' \
@@ -666,7 +668,7 @@ _pp_task_json_output() {
 }
 
 _pp_task() (
-    local json=0 list=0 help=0 stream=-1 explicit= task project definition output log
+    local json=0 list=0 help=0 stream=-1 explicit= oneshot=0 task project definition output log
     local revision dirty=null started_at= duration_ms=null now_ms= start_ms=
     local run_status=0 interrupted=0 log_error= log_tail=
     local task_status=0 check_status=null result=0 i delimiter= CDPATH=
@@ -696,6 +698,7 @@ _pp_task() (
     while (( $# )); do
         case $1 in
             --json) json=1; shift ;;
+            --oneshot) oneshot=1; shift ;;
             --list) list=1; shift ;;
             --stream)
                 if (( stream == 0 )); then
@@ -738,12 +741,34 @@ _pp_task() (
         _pp_error 'pp task run requires a task name; example: pp task run build'
         return 2
     fi
-    if (( list )) || (( $# == 0 )); then
+    if (( oneshot )); then
+        if (( list )); then
+            _pp_error 'pp task --oneshot does not take --list'
+            return 2
+        fi
+        if (( $# == 0 )); then
+            _pp_error 'pp task run --oneshot requires a command; example: pp task run --oneshot cargo test'
+            return 2
+        fi
+    fi
+    if (( ! oneshot )) && { (( list )) || (( $# == 0 )); }; then
         project=$(_pp_task_project) || return
         builtin cd -- "$project" || return 1
         _pp_task_list "$json" "$project"
         return
     fi
+    if (( oneshot )); then
+        # Ad-hoc command with the same receipt/log discipline, no
+        # .pp/tasks definition needed. Runs in the current directory
+        # (paths are as typed); project is the git root or cwd, used
+        # for the receipt and .pp/runs log location.
+        task=oneshot
+        project=$(command git rev-parse --show-toplevel 2>/dev/null) ||
+            project=$(builtin pwd -P)
+        definition=$(mktemp "${TMPDIR:-/tmp}/pp-oneshot.XXXXXX") || return 1
+        printf 'exec "$@"\n' > "$definition.bash" || return 1
+        rm -f -- "$definition"
+    else
     task=$1
     shift
     _pp_command_name "$task" || return
@@ -755,7 +780,8 @@ _pp_task() (
     project=$(_pp_task_project) || return
     builtin cd -- "$project" || return 1
     definition=.pp/tasks/$task
-    if [[ ! -f $definition.bash || ! -r $definition.bash ]]; then
+    fi
+    if (( ! oneshot )) && [[ ! -f $definition.bash || ! -r $definition.bash ]]; then
         _pp_task_names
         if (( ${#names[@]} )); then
             local IFS=', '
@@ -803,10 +829,20 @@ _pp_task() (
     started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || started_at=
     _pp_task_now_ms
     start_ms=$now_ms
-    _pp_task_prepare_log "$task" || return
+    if (( oneshot )); then
+        local _oneshot_cwd=$PWD
+        builtin cd -- "$project" || return 1
+        _pp_task_prepare_log "$task" || return
+        log=$project/$log
+        builtin cd -- "$_oneshot_cwd" || return 1
+    else
+        _pp_task_prepare_log "$task" || return
+        log=$project/$log
+    fi
     trap 'interrupted=130' INT
     trap 'interrupted=143' TERM
     _pp_task_exec "$definition.bash" "$@"
+    if (( oneshot )); then rm -f -- "$definition.bash"; fi
     task_status=$run_status
     result=$task_status
     if (( interrupted && result == 0 )); then result=$interrupted; fi
@@ -943,7 +979,7 @@ _pp_task() (
         printf ',"duration_ms":%s' "$duration_ms"
         printf ',"exit_code":%d,"task_exit_code":%d,"check_exit_code":%s' "$result" "$task_status" "$check_status"
         printf ',"log":'
-        _pp_json_string "${project%/}/$log"
+        _pp_json_string "$log"
         printf ',"log_error":'
         if [[ $log_error ]]; then _pp_json_string "$log_error"; else printf 'null'; fi
         printf ',"log_tail":'
@@ -961,7 +997,7 @@ _pp_task() (
         printf ',"dirty":%s,"started_at":' "$dirty"
         if [[ $started_at ]]; then _pp_json_string "$started_at"; else printf 'null'; fi
         printf ',"log":'
-        _pp_json_string "${project%/}/$log"
+        _pp_json_string "$log"
         printf ',"log_error":'
         if [[ $log_error ]]; then _pp_json_string "$log_error"; else printf 'null'; fi
         printf '},"verification":{"check_status":"%s","check_exit_code":%s' \
@@ -1010,7 +1046,7 @@ _pp_task() (
             fi
             printf '\n'
         done
-        printf '  Log  %s/%s\n' "${project%/}" "$log"
+        printf '  Log  %s\n' "$log"
         if [[ $log_error ]]; then printf '  Log error  %s\n' "$log_error"; fi
         if (( result != 0 )) && [[ $log_tail ]]; then
             printf '  Last log lines:\n'

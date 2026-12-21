@@ -745,6 +745,9 @@ mkdir -p "$sandbox/grammar/.pp/tasks"
     [[ $listing == *'build'*'Build it'* ]] || fail "pp task list failed: $listing"
     report=$(pp task list --json)
     [[ $report == *'"name":"build"'* ]] || fail "pp task list --json failed: $report"
+    out=$(pp task run --json --oneshot bash -c 'echo oneshot-ok')
+    [[ $out == *'"task":"oneshot"'* && $out == *'"exit_code":0'* && $out != *oneshot-ok* ]] ||
+        fail "pp task --oneshot failed: $out"
     out=$(pp task run --stream build hello)
     [[ $out == *'built:hello'* ]] || fail "pp task run failed: $out"
     report=$(pp task run --json build hello)
