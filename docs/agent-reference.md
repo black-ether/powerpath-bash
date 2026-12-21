@@ -4,6 +4,7 @@ Project tasks are verified actions defined in `.pp/tasks/`. Prefer them
 over reconstructing project commands yourself.
 
 ```bash
+pp task list              # via bin/pp on PATH (see below), or:
 source ./pp.bash          # if pp is not already loaded
 pp task list              # discover tasks (never executes task code)
 pp task list --json       # discovery as JSON: name, description, has_check, outputs
@@ -28,3 +29,16 @@ Reading the JSON receipt:
 If `pp task list` shows no task matching the objective, fall back to
 ordinary Bash commands. Do not invent task names; an unknown-task error
 lists the available tasks.
+
+## pp as an executable
+
+Agents and non-interactive shells never sourced `pp.bash`, so the
+repo ships `bin/pp`: a small executable that sources `pp.bash`
+itself and forwards its arguments. Put the checkout's `bin/` on
+`PATH` (or symlink `bin/pp` into `~/bin`), and `pp task ...` works
+from any shell, including PowerShell calling Git Bash's `pp`.
+`POWERPATH_PP_BASH` overrides where it looks for `pp.bash`.
+
+What the executable cannot do is change the caller's shell: `$aN`
+variables from `pp ls` and `pp run --source` still need the sourced
+function in an interactive Bash.

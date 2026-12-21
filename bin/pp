@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# pp as a plain executable, for agents and non-interactive shells
+# that never sourced pp.bash. Task/list/show/commands work fully.
+# What cannot work here: anything that must change the caller's
+# shell -- $aN variables from pp ls, and pp run --source.
+set -u
+
+pp_bash=${POWERPATH_PP_BASH-}
+if [[ -z $pp_bash ]]; then
+    self_dir=$(CDPATH=; builtin cd -L -- "${BASH_SOURCE[0]%/*}" 2>/dev/null && printf '%s' "$PWD")
+    for candidate in \
+        "$self_dir/../pp.bash" \
+        "$HOME/scripts/powerpath-bash/pp.bash" \
+        "$HOME/.local/share/powerpath-bash/pp.bash"; do
+        if [[ -r $candidate ]]; then pp_bash=$candidate; break; fi
+    done
+fi
+if [[ -z $pp_bash || ! -r $pp_bash ]]; then
+    printf 'pp: cannot find pp.bash; set POWERPATH_PP_BASH to its path\n' >&2
+    exit 1
+fi
+
+for arg in "$@"; do
+    if [[ $arg == --source ]]; then
+        printf 'pp: --source needs the sourced shell function; source pp.bash in your shell first\n' >&2
+        exit 2
+    fi
+done
+
+# shellcheck disable=SC1090
+source "$pp_bash"
+pp "$@"
