@@ -70,6 +70,13 @@ pp add -N hello -c 'printf "%s\n" "$1" | tr "[:lower:]" "[:upper:]"'
 [[ $(pp show hello) == *'printf'* ]] || fail 'pp show did not print saved code'
 if pp show missing 2>/dev/null; then fail 'pp show accepted unknown command'; fi
 [[ $(pp run hello 'two words') == 'TWO WORDS' ]] || fail 'bookmarked command lost its arguments'
+pp add -N setproxy -c 'export PP_TEST_PROXY=http://127.0.0.1:17890'
+[[ $(pp run setproxy 2>&1) == *'child shell'*'--source setproxy'* ]] ||
+    fail 'pp run did not warn about child-shell exports'
+[[ -z ${PP_TEST_PROXY-} ]] || fail 'child-shell export leaked into session'
+pp run --source setproxy 2>/dev/null
+[[ $PP_TEST_PROXY == http://127.0.0.1:17890 ]] || fail 'pp run --source did not export'
+unset PP_TEST_PROXY
 [[ $(bash -c 'source "$1"; pp run hello persisted' bash "$repo/pp.bash") == PERSISTED ]] ||
     fail 'command bookmark did not persist across shells'
 pp add -N delayed -c 'touch "$1"; exit 17'

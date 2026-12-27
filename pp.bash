@@ -1425,6 +1425,12 @@ pp() {
             fi
             _pp_run_feedback "$_pp_run_name" "$_pp_run_path" \
                 "$_pp_run_status" "$_pp_run_elapsed"
+            if (( ! source_run )) && command grep -Eq \
+                '(^|[;&|[:space:]])(export|unset|alias|unalias|cd|pushd|popd)([[:space:]]|$)' \
+                -- "$_pp_run_path" 2>/dev/null; then
+                printf 'note: %s ran in a child shell, so its export/cd/alias changes did not affect this session — use pp run --source %s to apply them here\n' \
+                    "$_pp_run_name" "$_pp_run_name" >&2
+            fi
             return "$_pp_run_status" ;;
     esac
 
