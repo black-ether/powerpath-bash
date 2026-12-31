@@ -1099,6 +1099,12 @@ asd() {
             else
                 mtime=$(command stat -c %Y -- "${full_paths[i]}" 2>/dev/null) || mtime=$now
             fi
+            case ${entries[i]} in
+                # Windows profile plumbing, rewritten by the OS itself;
+                # noise in a recent listing. --all still shows them.
+                NTUSER.DAT|NTUSER.DAT\{*\}*|ntuser.ini)
+                    hidden_old=$((hidden_old + 1)); continue ;;
+            esac
             if (( mtime >= cutoff )); then
                 filtered+=("${entries[i]}")
             else
