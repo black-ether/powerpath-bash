@@ -203,5 +203,24 @@ copy_to_clipboard() {
     grep -Fq "$root/plain-file" "$CLIP_RECORD" || fail 'asd -cp did not copy path text'
     if asd -c notanindex 2>/dev/null; then fail 'asd -c accepted missing path'; fi
 }
+recent_default() {
+    mkdir -p "$root/recent"
+    touch "$root/recent/fresh.txt"
+    touch -d '2 days ago' "$root/recent/stale.txt"
+    mkdir -p "$root/recent/stale-dir"
+    touch -d '2 days ago' "$root/recent/stale-dir"
+    asd recent > "$root/out.log"
+    grep -Fq 'fresh.txt' "$root/out.log" || fail 'recent default hid fresh file'
+    if grep -Fq 'stale' "$root/out.log"; then fail 'recent default showed stale entries'; fi
+    equal "${#_asd_paths[@]}" 2
+    asd --recent 4320 > "$root/out.log"
+    grep -Fq 'stale.txt' "$root/out.log" || fail '--recent 4320 hid 2-day-old file'
+    if asd --recent abc 2>/dev/null; then fail '--recent accepted non-number'; fi
+    asd --all > "$root/out.log"
+    grep -Fq 'stale.txt' "$root/out.log" || fail '--all hid stale file'
+    grep -Fq 'stale-dir' "$root/out.log" || fail '--all hid stale dir'
+    equal "${#_asd_paths[@]}" 4
+}
+run 'recent-only default, --all shows everything' recent_default
 run 'copy file/folder to clipboard cross-platform' copy_to_clipboard
 printf '1..%d\n' "$count"

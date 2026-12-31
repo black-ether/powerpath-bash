@@ -19,6 +19,8 @@ Usage
 
 List a directory as numbered entries. With no target, list the current
 directory. A directory target changes the current shell's directory.
+By default only entries modified in the last 18 hours are shown;
+--all shows every entry.
 
 Navigation
   INDEX          Enter the directory or open the file at that number.
@@ -36,6 +38,12 @@ Listing options
   -cp INDEX|PATH Copy the path itself as text instead:
                  asd -cp 3, asd -cp ./file.txt
   -a             Include dot-prefixed entries for this listing.
+  --all, -all    Show all entries, not only those modified in the
+                 last 18 hours (the default).
+  --recent MINUTES
+                 Widen (or narrow) the window: show entries modified
+                 in the last MINUTES minutes, e.g. --recent 2880
+                 for two days, --recent 60 for the last hour.
   -f, --full     Show full names, arranged in ls-style variable-width
                  columns using the whole terminal width.
   -is PATTERN    Show only entries whose name matches PATTERN, e.g.
@@ -885,7 +893,7 @@ asd() {
     local entry suffix base end i history_count size= key value config= cell width= pattern ext
     local bytes lines metrics_label metrics_module file_color= folder_color= gray= reset= entry_color
     local terminal=0 columns=1 slot=0 index_width index_color= display_name name_limit name_width folder_count=0
-    local show_hidden=0 show_size=0 show_lines=0 copy_mode=0 copy_path=0 full=0 sort_mode=dmd files=1 dirs=1 files_option= dirs_option=
+    local show_hidden=0 show_all=0 show_minutes=1080 hidden_old=0 show_size=0 show_lines=0 copy_mode=0 copy_path=0 full=0 sort_mode=dmd files=1 dirs=1 files_option= dirs_option=
     local CDPATH=
     local -a entries=() records=() cells=() cell_lengths=() measurements=() isolate_patterns=() filtered=()
 
@@ -897,6 +905,13 @@ asd() {
                 target=$1; literal=1; break ;;
             -h|--help) _asd_help; return ;;
             -a) show_hidden=1 ;;
+            --all|-all) show_all=1 ;;
+            --recent)
+                case ${2-} in
+                    ''|*[!0-9]*|0) printf 'asd: --recent expects minutes, e.g. --recent 2880\n' >&2; return 2 ;;
+                    *) show_minutes=$2 ;;
+                esac
+                shift ;;
             -f|--full) full=1 ;;
             -is)
                 if [[ -z ${2-} ]]; then
@@ -1068,6 +1083,30 @@ asd() {
         done
         entries=("${filtered[@]}")
     fi
+    if (( ! show_all && ${#entries[@]} )); then
+        local now cutoff mtime i
+        local -a mtimes=() full_paths=()
+        now=$(command date +%s)
+        cutoff=$((now - show_minutes * 60))
+        for entry in "${entries[@]}"; do full_paths+=("$destination/$entry"); done
+        # One batched stat for the whole listing; a broken symlink makes
+        # the count mismatch, then fall back to per-entry (rare).
+        mapfile -t mtimes < <(command stat -c %Y -- "${full_paths[@]}" 2>/dev/null)
+        filtered=()
+        for ((i=0; i<${#entries[@]}; i++)); do
+            if (( ${#mtimes[@]} == ${#entries[@]} )); then
+                mtime=${mtimes[i]}
+            else
+                mtime=$(command stat -c %Y -- "${full_paths[i]}" 2>/dev/null) || mtime=$now
+            fi
+            if (( mtime >= cutoff )); then
+                filtered+=("${entries[i]}")
+            else
+                hidden_old=$((hidden_old + 1))
+            fi
+        done
+        entries=("${filtered[@]}")
+    fi
     if [[ -n $files_option || -n $dirs_option ]]; then
         if [[ -z $config ]] || ! _asd_save_filters "$config" "$files" "$dirs"; then
             printf 'asd: could not save display filters: %q\n' "$config" >&2; return 1
@@ -1120,7 +1159,13 @@ asd() {
     else
         printf '%s%q%s\n' "$gray" "$PWD" "$reset"
     fi
-    if (( ${#entries[@]} == 0 )); then printf '  (empty)\n'; fi
+    if (( ${#entries[@]} == 0 )); then
+        if (( hidden_old )); then
+            printf '  (nothing modified in the last %d minutes; %d older, asd --all to show)\n' "$show_minutes" "$hidden_old"
+        else
+            printf '  (empty)\n'
+        fi
+    fi
     i=0
     for entry in "${entries[@]}"; do
         i=$((i + 1))
@@ -1173,6 +1218,9 @@ asd() {
     fi
     if (( terminal )); then
         printf '\n%s%d Files, %d Folders%s\n' "$gray" "$((${#entries[@]} - folder_count))" "$folder_count" "$reset"
+        if (( hidden_old )); then
+            printf '%s%d older hidden (asd --all to show)%s\n' "$gray" "$hidden_old" "$reset"
+        fi
     fi
     if (( show_size )); then
         if [[ $size == '?' ]]; then printf '  Folder size: %sunavailable%s\n' "$gray" "$reset"

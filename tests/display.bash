@@ -85,15 +85,15 @@ modified_default() {
     touch -m -d '2026-01-01 00:00:00.100 UTC' a-old
     touch -m -d '2026-01-01 00:00:00.200 UTC' m-middle
     touch -m -d '2026-01-01 00:00:00.300 UTC' z-new
-    asd >"$root/list"
+    asd --all >"$root/list"
     equal "${_asd_paths[1]}" "$PWD/z-new"
     equal "${_asd_paths[2]}" "$PWD/m-middle"
     verify_index
-    asd -sort dm >"$root/list"
+    asd --all -sort dm >"$root/list"
     equal "${_asd_paths[1]}" "$PWD/a-old"
-    asd -sort nd >"$root/list"
+    asd --all -sort nd >"$root/list"
     equal "${_asd_paths[1]}" "$PWD/z-new"
-    asd -sort n >"$root/list"
+    asd --all -sort n >"$root/list"
     equal "${_asd_paths[1]}" "$PWD/a-old"
 }
 access_and_type() {
@@ -136,7 +136,7 @@ opens_exact_file() {
     local before=$PWD path file=$'a file\nwith "quotes".txt'
     touch -- "$file"
     mkdir 'z dir'
-    asd -sort n >"$root/list"
+    asd --all -sort n >"$root/list"
     verify_index
     OSTYPE=linux-gnu asd 1 >/dev/null
     IFS= read -r -d '' path < "$OPEN_LOG"
@@ -227,7 +227,7 @@ STAT
     REAL_STAT="$real_stat" STAT_LOG="$root/stat.log" PATH="$PWD/mock-bin:$PATH" asd >"$root/list"
     equal "${#_asd_paths[@]}" 132
     if (( gnu_find )); then
-        equal "$(grep -c '^stat$' "$root/stat.log" || true)" 0
+        equal "$(grep -c '^stat$' "$root/stat.log" || true)" 1
     fi
     verify_index
     # A broken symlink is listed last, still without stat.
@@ -237,7 +237,7 @@ STAT
     equal "${#_asd_paths[@]}" 133
     equal "${_asd_paths[132]}" "$PWD/broken-link"
     if (( gnu_find )); then
-        equal "$(grep -c '^stat$' "$root/stat.log" || true)" 0
+        equal "$(grep -c '^stat$' "$root/stat.log" || true)" 1
     fi
     verify_index
     # A symlink loop makes find fail; the listing must fall back to the
