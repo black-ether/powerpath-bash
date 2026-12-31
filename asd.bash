@@ -1014,6 +1014,10 @@ asd() {
     fi
     if [[ -f $destination ]]; then
         # A file path opens like an indexed file; listing stays put.
+        # Normalise ./ and ../ via the parent, logical like -c/-cp.
+        local _open_dir
+        _open_dir=$(builtin cd -L -- "${destination%/*}" 2>/dev/null && printf '%s' "$PWD") &&
+            destination=$_open_dir/${destination##*/}
         if ! _asd_open_file "$destination"; then
             printf 'asd: could not open %q with the default application\n' "$target" >&2
             return 1
