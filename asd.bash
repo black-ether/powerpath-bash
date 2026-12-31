@@ -18,7 +18,8 @@ Usage
   asd [OPTIONS] -- DIRECTORY
 
 List a directory as numbered entries. With no target, list the current
-directory. A directory target changes the current shell's directory.
+directory. A directory target changes the current shell's directory;
+a file target opens with the default application.
 By default only entries modified in the last 18 hours are shown;
 --all shows every entry.
 
@@ -1008,6 +1009,14 @@ asd() {
                 return 1
             fi
             printf 'Copied %s\n' "$destination"
+        fi
+        return 0
+    fi
+    if [[ -f $destination ]]; then
+        # A file path opens like an indexed file; listing stays put.
+        if ! _asd_open_file "$destination"; then
+            printf 'asd: could not open %q with the default application\n' "$target" >&2
+            return 1
         fi
         return 0
     fi

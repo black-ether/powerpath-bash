@@ -138,6 +138,12 @@ opens_exact_file() {
     equal "$PWD" "$before"
     asd 2 >/dev/null
     equal "$PWD" "$before/z dir"
+    # A file path opens too, without cd.
+    builtin cd -- "$before"
+    OSTYPE=linux-gnu asd "./$file" >/dev/null
+    IFS= read -r -d '' path < "$OPEN_LOG"
+    equal "$path" "$before/$file"
+    equal "$PWD" "$before"
 }
 windows_dispatch() {
     local path
