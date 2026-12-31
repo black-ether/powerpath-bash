@@ -56,28 +56,19 @@ verify_index() {
     done
 }
 fixed_columns() {
-    local -a cells=('1  alpha' '2  b/' '3  c')
-    equal "$(_asd_print_columns 3 10 "${cells[@]}")" '1  alpha  2  b/     3  c'
-    equal "$(_asd_print_columns 3 10 $'\e[36m1\e[0m  \e[32malpha\e[0m' $'2  \e[1;32mb\e[0m\e[90m/\e[0m' '3  c')" \
-        $'\e[36m1\e[0m  \e[32malpha\e[0m  2  \e[1;32mb\e[0m\e[90m/\e[0m     3  c'
-    equal "$(_asd_print_columns 2 10 "${cells[@]}")" $'1  alpha  3  c\n2  b/'
-    if _asd_print_columns 2 7 "${cells[@]}"; then fail 'columns exceeded the available width'; fi
-    # Custom colors.conf sequences strip generically, not just defaults.
-    equal "$(_asd_print_columns 2 10 $'\e[1;35m1  alpha\e[0m' '2  b/')" \
-        $'\e[1;35m1  alpha\e[0m  2  b/'
+    # Full names, never clipped: ls-style variable-width columns.
+    local -a cells=('1  averylongname' '2  b' '3  c' '4  d')
+    local -a cell_lengths=(16 4 4 4)
+    equal "$(_asd_print_columns 22 "${cells[@]}")" \
+        $'1  averylongname  3  c\n2  b              4  d'
+    equal "$(_asd_print_columns 10 "${cells[@]}")" \
+        $'1  averylongname\n2  b\n3  c\n4  d'
     # Width is measured in Bash: CJK/emoji count 2, combining marks 0.
     local width
     _asd_visual_width $'1  \xe6\x96\x87\xe4\xbb\xb6.txt' width; equal "$width" 11
     _asd_visual_width $'a\xf0\x9f\x98\x80b' width; equal "$width" 4
     _asd_visual_width $'e\xcc\x81x' width; equal "$width" 2
     _asd_visual_width 'plain-ascii' width; equal "$width" 11
-    # -f layout: full names in ls-style variable-width columns.
-    local -a full_cells=('1  averylongname' '2  b' '3  c' '4  d')
-    local -a cell_lengths=(16 4 4 4)
-    equal "$(_asd_print_full_columns 22 "${full_cells[@]}")" \
-        $'1  averylongname  3  c\n2  b              4  d'
-    equal "$(_asd_print_full_columns 10 "${full_cells[@]}")" \
-        $'1  averylongname\n2  b\n3  c\n4  d'
 }
 modified_default() {
     touch a-old z-new
@@ -314,7 +305,7 @@ invalid_flags_do_not_move() {
     equal "$PWD" "$before"
 }
 
-run 'fixed column slots align ANSI text and indices read downward' fixed_columns
+run 'full names in variable-width columns, indices read downward' fixed_columns
 run 'default is last modified newest first, including subsecond differences' modified_default
 run 'access and extension sorting preserve displayed indices' access_and_type
 run 'hidden entries and saved file/directory filters work across sessions' filters_and_hidden

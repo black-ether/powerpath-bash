@@ -44,8 +44,6 @@ Listing options
                  Widen (or narrow) the window: show entries modified
                  in the last MINUTES minutes, e.g. --recent 2880
                  for two days, --recent 60 for the last hour.
-  -f, --full     Show full names, arranged in ls-style variable-width
-                 columns using the whole terminal width.
   -is PATTERN    Show only entries whose name matches PATTERN, e.g.
                  -is '*.md' (quote it), -is .md, or -is md. Repeat to
                  isolate several types, or pass a comma list:
@@ -87,7 +85,6 @@ Examples
   asd -cp 3
   asd -- 3
   asd -a -sort n ./project
-  asd -f
   asd -is '*.md'
   asd -s --lines
   asd -df 1 -dd 1
@@ -653,52 +650,10 @@ _asd_visual_width() {
     printf -v "$2" '%d' "$_vw_width"
 }
 
-# Uses the caller's cell_lengths array when it matches the cell count
-# (asd measures each name once while building cells). Otherwise strips
-# ANSI color sequences generically -- any colors.conf value, not just
-# the defaults -- and measures what remains.
+# ls-style layout: full names, never clipped, as many variable-width
+# columns as fit the terminal, filled top to bottom. Uses the caller's
+# cell_lengths; falls back to measuring stripped cells.
 _asd_print_columns() {
-    local columns=$1 slot=$2
-    shift 2
-    local count=$# rows row i cell visible rest cells_wide
-    local -a cells=("$@") lengths=()
-    if (( count == 0 )); then return 0; fi
-    rows=$(((count + columns - 1) / columns))
-    if declare -p cell_lengths >/dev/null 2>&1 && (( ${#cell_lengths[@]} == count )); then
-        lengths=("${cell_lengths[@]}")
-        if (( columns > 1 )); then
-            for cells_wide in "${lengths[@]}"; do
-                if (( cells_wide > slot )); then return 1; fi
-            done
-        fi
-    else
-        for cell in "$@"; do
-            visible=$cell
-            while [[ $visible == *$'\e['* ]]; do
-                rest=${visible#*$'\e['}
-                visible=${visible%%$'\e['*}${rest#*m}
-            done
-            _asd_visual_width "$visible" cells_wide
-            if (( columns > 1 && cells_wide > slot )); then return 1; fi
-            lengths+=("$cells_wide")
-        done
-    fi
-    for ((row=0; row<rows; row++)); do
-        for ((i=row; i<count; i+=rows)); do
-            printf '%s' "${cells[i]}"
-            if (( i + rows < count )); then
-                printf '%*s' "$((slot - lengths[i]))" ''
-            fi
-        done
-        printf '\n'
-    done
-}
-
-# ls-style layout for -f: full names, as many variable-width columns as
-# fit the terminal, filled top to bottom. Uses the caller's
-# cell_lengths; falls back to measuring stripped cells like
-# _asd_print_columns when they do not match.
-_asd_print_full_columns() {
     local width=$1
     shift
     local count=$# cols rows actual row col i total min_len len
@@ -892,8 +847,8 @@ asd() {
     local target=. destination index previous=$PWD action=move have_target=0 literal=0
     local entry suffix base end i history_count size= key value config= cell width= pattern ext
     local bytes lines metrics_label metrics_module file_color= folder_color= gray= reset= entry_color
-    local terminal=0 columns=1 slot=0 index_width index_color= display_name name_limit name_width folder_count=0
-    local show_hidden=0 show_all=0 show_minutes=1080 hidden_old=0 show_size=0 show_lines=0 copy_mode=0 copy_path=0 full=0 sort_mode=dmd files=1 dirs=1 files_option= dirs_option=
+    local terminal=0 index_width index_color= display_name name_width folder_count=0
+    local show_hidden=0 show_all=0 show_minutes=1080 hidden_old=0 show_size=0 show_lines=0 copy_mode=0 copy_path=0 sort_mode=dmd files=1 dirs=1 files_option= dirs_option=
     local CDPATH=
     local -a entries=() records=() cells=() cell_lengths=() measurements=() isolate_patterns=() filtered=()
 
@@ -912,7 +867,6 @@ asd() {
                     *) show_minutes=$2 ;;
                 esac
                 shift ;;
-            -f|--full) full=1 ;;
             -is)
                 if [[ -z ${2-} ]]; then
                     printf 'asd: -is expects a pattern, e.g. -is %s\n' "'*.md'" >&2
@@ -1149,13 +1103,7 @@ asd() {
         if [[ ! $width =~ ^[1-9][0-9]{0,8}$ ]]; then
             width=$(command tput cols 2>/dev/null) || width=
         fi
-        if [[ $width =~ ^[1-9][0-9]{0,8}$ ]]; then
-            if (( ! full && width > 120 )); then width=120; fi
-            columns=$((width / 10))
-            if (( columns > 4 )); then columns=4; fi
-            if (( columns < 1 )); then columns=1; fi
-            slot=$((width / columns))
-        fi
+
     fi
     i=${#entries[@]}
     index_width=${#i}
@@ -1194,18 +1142,6 @@ asd() {
         if (( terminal )); then
             display_name=$entry
             if [[ $entry == *[[:cntrl:]]* ]]; then printf -v display_name '%q' "$entry"; fi
-            name_limit=$((slot - index_width - 2 - ${#suffix} - ${#metrics_label}))
-            _asd_visual_width "$display_name" name_width
-            if (( ! full && name_limit >= 3 && name_width > name_limit )); then
-                display_name=${display_name:0:name_limit-2}
-                _asd_visual_width "$display_name" name_width
-                while (( name_width > name_limit - 2 )); do
-                    display_name=${display_name:0:-1}
-                    _asd_visual_width "$display_name" name_width
-                done
-                display_name+=..
-                name_width=$((name_width + 2))
-            fi
             cell="$index_color$i${_asd_pad:0:index_width-${#i}}$reset $entry_color$display_name$reset"
             cell_lengths+=("$((index_width + 1 + name_width + ${#suffix} + ${#metrics_label}))")
         else
@@ -1216,10 +1152,10 @@ asd() {
         fi
         cells+=("$cell")
     done
-    if (( terminal && full )); then
-        if (( ${#cells[@]} )); then _asd_print_full_columns "$width" "${cells[@]}"; fi
-    elif (( ! terminal )) || ! _asd_print_columns "$columns" "$slot" "${cells[@]}"; then
-        if (( ${#cells[@]} )); then printf '  %s\n' "${cells[@]}"; fi
+    if (( terminal )); then
+        if (( ${#cells[@]} )); then _asd_print_columns "$width" "${cells[@]}"; fi
+    elif (( ${#cells[@]} )); then
+        printf '  %s\n' "${cells[@]}"
     fi
     if (( terminal )); then
         printf '\n%s%d Files, %d Folders%s\n' "$gray" "$((${#entries[@]} - folder_count))" "$folder_count" "$reset"
