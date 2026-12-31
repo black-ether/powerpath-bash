@@ -227,7 +227,7 @@ STAT
     REAL_STAT="$real_stat" STAT_LOG="$root/stat.log" PATH="$PWD/mock-bin:$PATH" asd >"$root/list"
     equal "${#_asd_paths[@]}" 132
     if (( gnu_find )); then
-        equal "$(grep -c '^stat$' "$root/stat.log" || true)" 1
+        equal "$(grep -c '^stat$' "$root/stat.log" || true)" 0
     fi
     verify_index
     # A broken symlink is listed last, still without stat.
@@ -237,7 +237,7 @@ STAT
     equal "${#_asd_paths[@]}" 133
     equal "${_asd_paths[132]}" "$PWD/broken-link"
     if (( gnu_find )); then
-        equal "$(grep -c '^stat$' "$root/stat.log" || true)" 1
+        equal "$(grep -c '^stat$' "$root/stat.log" || true)" 0
     fi
     verify_index
     # A symlink loop makes find fail; the listing must fall back to the

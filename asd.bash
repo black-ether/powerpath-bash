@@ -1084,41 +1084,28 @@ asd() {
         entries=("${filtered[@]}")
     fi
     if (( ! show_all && ${#entries[@]} )); then
-        local now cutoff mtime i hit
-        local -a mtimes=() full_paths=() stale_dirs=()
-        local -A fresh_parent=()
+        # Find-only recency: one find, depth 2. A depth-1 hit is a
+        # recent entry; a depth-2 hit makes its parent folder recent
+        # (working inside scripts/gevh makes scripts/ recent).
+        local now cutoff hit top
+        local -A fresh=()
         now=$(command date +%s)
         cutoff=$((now - show_minutes * 60))
-        for entry in "${entries[@]}"; do full_paths+=("$destination/$entry"); done
-        # One batched stat for the whole listing.
-        mapfile -t mtimes < <(command stat -c %Y -- "${full_paths[@]}" 2>/dev/null)
-        # Folder age counts immediate children too: working inside
-        # scripts/gevh makes scripts/ recent even though scripts/
-        # itself was not touched. One find over every stale folder,
-        # depth 1; each hit names its parent.
-        for ((i=0; i<${#entries[@]}; i++)); do
-            mtime=${mtimes[i]:-$now}
-            if (( mtime < cutoff )) && [[ -d ${full_paths[i]} ]]; then
-                stale_dirs+=("${full_paths[i]}")
-            fi
-        done
-        if (( ${#stale_dirs[@]} )); then
-            while IFS= read -r -d '' hit; do
-                fresh_parent[${hit%/*}]=1
-            done < <(command find "${stale_dirs[@]}" -mindepth 1 -maxdepth 1 \
-                -newermt "@$cutoff" -print0 2>/dev/null)
-        fi
+        while IFS= read -r -d '' hit; do
+            top=${hit%%/*}
+            fresh[$top]=1
+        done < <(command find "$destination" -mindepth 1 -maxdepth 2 \
+            -newermt "@$cutoff" -printf '%P\0' 2>/dev/null)
         filtered=()
-        for ((i=0; i<${#entries[@]}; i++)); do
-            case ${entries[i]} in
+        for entry in "${entries[@]}"; do
+            case $entry in
                 # Windows profile plumbing, rewritten by the OS itself;
                 # noise in a recent listing. --all still shows them.
                 NTUSER.DAT|NTUSER.DAT\{*\}*|ntuser.ini)
                     hidden_old=$((hidden_old + 1)); continue ;;
             esac
-            mtime=${mtimes[i]:-$now}
-            if (( mtime >= cutoff )) || [[ -n ${fresh_parent[${full_paths[i]}]-} ]]; then
-                filtered+=("${entries[i]}")
+            if [[ -n ${fresh[$entry]-} ]]; then
+                filtered+=("$entry")
             else
                 hidden_old=$((hidden_old + 1))
             fi
