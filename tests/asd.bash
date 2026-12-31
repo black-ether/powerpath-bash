@@ -207,20 +207,23 @@ recent_default() {
     mkdir -p "$root/recent"
     touch "$root/recent/fresh.txt" "$root/recent/NTUSER.DAT" "$root/recent/ntuser.ini"
     touch -d '2 days ago' "$root/recent/stale.txt"
-    mkdir -p "$root/recent/stale-dir"
+    mkdir -p "$root/recent/stale-dir" "$root/recent/parent"
     touch -d '2 days ago' "$root/recent/stale-dir"
+    touch "$root/recent/parent/child.txt"
+    touch -d '2 days ago' "$root/recent/parent"
     asd recent > "$root/out.log"
     grep -Fq 'fresh.txt' "$root/out.log" || fail 'recent default hid fresh file'
     if grep -Fq 'stale' "$root/out.log"; then fail 'recent default showed stale entries'; fi
     if grep -Fqi 'ntuser' "$root/out.log"; then fail 'recent default showed Windows profile plumbing'; fi
-    equal "${#_asd_paths[@]}" 2
+    grep -Fq 'parent' "$root/out.log" || fail 'recent default hid folder with fresh child'
+    equal "${#_asd_paths[@]}" 3
     asd --recent 4320 > "$root/out.log"
     grep -Fq 'stale.txt' "$root/out.log" || fail '--recent 4320 hid 2-day-old file'
     if asd --recent abc 2>/dev/null; then fail '--recent accepted non-number'; fi
     asd --all > "$root/out.log"
     grep -Fq 'stale.txt' "$root/out.log" || fail '--all hid stale file'
     grep -Fq 'stale-dir' "$root/out.log" || fail '--all hid stale dir'
-    equal "${#_asd_paths[@]}" 6
+    equal "${#_asd_paths[@]}" 7
 }
 run 'recent-only default, --all shows everything' recent_default
 run 'copy file/folder to clipboard cross-platform' copy_to_clipboard

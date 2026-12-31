@@ -1105,6 +1105,14 @@ asd() {
                 NTUSER.DAT|NTUSER.DAT\{*\}*|ntuser.ini)
                     hidden_old=$((hidden_old + 1)); continue ;;
             esac
+            if (( mtime < cutoff )) && [[ -d ${full_paths[i]} ]]; then
+                # Folder age counts its immediate children too: working
+                # inside scripts/gevh makes scripts/ recent even though
+                # scripts/ itself was not touched. Depth 1, first hit.
+                if [[ -n $(command find "${full_paths[i]}" -maxdepth 1 -newermt "@$cutoff" -print -quit 2>/dev/null) ]]; then
+                    mtime=$now
+                fi
+            fi
             if (( mtime >= cutoff )); then
                 filtered+=("${entries[i]}")
             else
